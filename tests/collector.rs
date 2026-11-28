@@ -39,6 +39,53 @@ p=pathlib.Path(sys.argv[1]); assert p.is_dir() and not list(p.iterdir())
 "#;
 
 #[test]
+fn collect_cli_applies_selection_flags_to_published_evidence() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::create_dir(root.join("Scope")).unwrap();
+    fs::write(root.join(".gitignore"), "Scope/Ignored.cs\n").unwrap();
+    for file in ["Scope/Ignored.cs", "Scope/Excluded.cs", "Outside.cs"] {
+        fs::write(root.join(file), "class C { void M() {} }\n").unwrap();
+    }
+    fs::write(root.join("Scope/Broken.cs"), "class Broken { void M( }\n").unwrap();
+    let report = r#"import pathlib,sys
+files=['Scope/Ignored.cs','Scope/Excluded.cs','Scope/Broken.cs','Outside.cs']
+classes=''.join(f'<class filename="{name}"><lines><line number="1" hits="1"/></lines></class>' for name in files)
+pathlib.Path(sys.argv[1], 'coverage.cobertura.xml').write_text(f'<coverage><packages><package><classes>{classes}</classes></package></packages></coverage>')
+"#;
+    let native = root.join("native.json");
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_dotnet-crap"))
+        .args(["collect", "--root"])
+        .arg(root)
+        .arg("--output")
+        .arg(&native)
+        .args([
+            "--expected-reports",
+            "1",
+            "--skip-unparsed",
+            "--no-ignore",
+            "--include",
+            "Scope/**",
+            "--exclude",
+            "Scope/Excluded.cs",
+            "--",
+            "python3",
+            "-c",
+            report,
+            "{results}",
+        ])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let evidence: Value = serde_json::from_slice(&fs::read(native).unwrap()).unwrap();
+    let files = evidence["files"].as_object().unwrap();
+    assert_eq!(files.len(), 2, "{files:?}");
+    for file in ["Scope/Broken.cs", "Scope/Ignored.cs"] {
+        assert_eq!(files[file]["lines"], serde_json::json!({"1":1}));
+    }
+}
+
+#[test]
 /// CC 2 and one of two lines hit independently imply CRAP 2.5 with exact original-byte hashes.
 fn fresh_collection_preserves_zero_hits_hashes_and_hand_derived_scores() {
     let (_dir, options) = fixture(REPORT);
