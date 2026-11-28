@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.0.1
+
+- Keep report and baseline publication tied to the coverage and baseline paths
+  used by the scan, even if a Rust library caller changes its working directory.
+- Resolve baseline findings for the correct Unix source file when a filename
+  contains a literal backslash.
+- Prevent Cobertura from crediting coverage to a different source file when a
+  symlink points to a Unix filename containing a literal backslash.
+
 ## [1.0.0](https://github.com/RuiCostafrg/dotnet-crap/releases/tag/v1.0.0)
 
 - Declares the [1.x compatibility policy](docs/COMPATIBILITY.md) for the CLI,
