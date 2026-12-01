@@ -134,6 +134,7 @@ pub struct Report {
     pub baseline: Option<BaselineSummary>,
 }
 impl Report {
+    /// Iterate over the callables to display, optionally keeping only scores above the threshold.
     pub(crate) fn listed(&self, failing_only: bool) -> impl Iterator<Item = &Item> {
         self.functions
             .iter()
@@ -238,11 +239,7 @@ pub(crate) fn render_text(report: &Report, require_coverage: bool, view: &TextVi
         ));
     }
     if view.filters() {
-        let failing = report
-            .functions
-            .iter()
-            .filter(|i| i.crap > report.threshold)
-            .count();
+        let failing = report.listed(true).count();
         s.push_str(&format!(
             "showing {} of {} callables ({} above threshold {})\n",
             listed.len(),

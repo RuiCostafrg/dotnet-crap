@@ -11,7 +11,7 @@ new violations.
 
 ## Install
 
-The [NuGet tool](https://www.nuget.org/packages/dotnet-crap) runs on .NET 10
+The published 1.0.0 [NuGet tool](https://www.nuget.org/packages/dotnet-crap) runs on .NET 10
 and .NET 11. It supports macOS and Linux on x64 and ARM64, plus Windows x64.
 
 ```sh
@@ -48,6 +48,9 @@ and 4 at 100%. The default threshold is 10. Scores strictly above it are violati
 Starting in 2.0.0, choose `--format text`, `json`, `xml`, `html`, or
 `sarif`. Use `--output PATH` to save a report and `--failing-only` to list
 only callables that exceed the threshold. HTML reports are self-contained.
+To try these options before a 2.0.0 package is available, run
+`cargo install --path . --locked` from this checkout and check that
+`dotnet-crap --version` reports 2.0.0.
 
 ```sh
 dotnet-crap --root . --threshold 10 --failing-only --format html --output crap-report.html src
@@ -83,12 +86,12 @@ Only run `collect` with test commands and code you trust. See
 ### Adopt it on an existing codebase
 
 Save today's violations in a [baseline](docs/BASELINES.md) and commit the file.
-With the score gate enabled, later scans fail on new or worse violations.
+With `--fail-on-score`, later scans fail on new or worse violations.
 Required coverage still applies independently of the baseline.
 
 ```sh
 dotnet-crap --root . --coverage coverage.json --write-baseline crap-baseline.json src
-dotnet-crap --root . --coverage coverage.json --baseline crap-baseline.json src
+dotnet-crap --root . --coverage coverage.json --baseline crap-baseline.json --fail-on-score src
 ```
 
 Use `dotnet-crap --help` for all flags and

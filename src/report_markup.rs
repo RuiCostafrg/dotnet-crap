@@ -148,10 +148,23 @@ pub(crate) fn html(report: &Report, failing_only: bool) -> String {
     }
     output.push_str("<div class=\"table\"><table><thead><tr><th scope=\"col\">Source</th><th scope=\"col\">Callable</th><th scope=\"col\">Complexity</th><th scope=\"col\">Coverage</th><th scope=\"col\">Baseline</th><th scope=\"col\">CRAP</th></tr></thead><tbody>\n");
     for item in report.listed(failing_only) {
-        let coverage = item.coverage.map_or_else(
+        let mut coverage = item.coverage.map_or_else(
             || "Absent".to_owned(),
             |value| format!("{:.1}%", value * 100.0),
         );
+        if !item.unevidenced_lines.is_empty() {
+            let lines: Vec<String> = item
+                .unevidenced_lines
+                .iter()
+                .map(usize::to_string)
+                .collect();
+            write!(
+                coverage,
+                "<br><small>No coverage data for lines {}</small>",
+                lines.join(", ")
+            )
+            .unwrap();
+        }
         let class = if item.crap > report.threshold {
             " class=\"violation\""
         } else {
@@ -168,4 +181,23 @@ pub(crate) fn html(report: &Report, failing_only: bool) -> String {
     }
     output.push_str("</tbody></table></div></main></body></html>\n");
     output
+}
+
+#[cfg(test)]
+mod tests {
+    use super::escape;
+
+    #[test]
+    fn escapes_markup_and_preserves_valid_xml_characters() {
+        let valid = "&<>\"'\t\n\rλ";
+        let escaped = escape(valid);
+        assert_eq!(escaped, "&amp;&lt;&gt;&quot;&#39;&#x9;&#xA;&#xD;λ");
+        let xml = format!("<report name=\"{escaped}\"/>");
+        let document = roxmltree::Document::parse(&xml).unwrap();
+        assert_eq!(document.root_element().attribute("name"), Some(valid));
+        assert_eq!(
+            escape("\u{0}\u{1f}\u{fffe}\u{ffff}"),
+            r"\u{0}\u{1f}\u{fffe}\u{ffff}"
+        );
+    }
 }

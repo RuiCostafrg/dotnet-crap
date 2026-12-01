@@ -96,7 +96,7 @@ struct Args {
     /// Override a config `partial_unparsed: true`
     #[arg(long, overrides_with = "partial_unparsed")]
     no_partial_unparsed: bool,
-    /// Compare with this baseline: only new or worse violations fail
+    /// Compare with this baseline so `--fail-on-score` applies only to new or worse violations
     /// [default: the config `baseline`]
     #[arg(long, value_name = "PATH", conflicts_with_all = ["no_baseline", "write_baseline"])]
     baseline: Option<PathBuf>,

@@ -37,8 +37,8 @@ Each failing callable is classified:
 
 | State | Meaning |
 | --- | --- |
-| `new` | No baseline entry matches it. Fails the run. |
-| `worse` | Matched, and its CRAP score rose (compared at two decimals). Fails the run. |
+| `new` | No baseline entry matches it. Fails the run with `--fail-on-score`. |
+| `worse` | Matched, and its CRAP score rose (compared at two decimals). Fails the run with `--fail-on-score`. |
 | `unchanged` | Matched with an equal score at two decimals. |
 | `improved` | Matched with a lower score that still exceeds the threshold. |
 

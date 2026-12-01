@@ -674,6 +674,13 @@ fn executable_lines_without_coverage_points_count_and_fail_required_coverage() {
         text.contains("coverage=66.7% CRAP=2.15 [no coverage data for lines 5]"),
         "{text}"
     );
+    let out = go(&partial, &["--format", "html"]);
+    assert!(out.status.success(), "{out:?}");
+    let html = String::from_utf8(out.stdout).unwrap();
+    assert!(
+        html.contains("66.7%<br><small>No coverage data for lines 5</small>"),
+        "{html}"
+    );
     // --require-coverage now fails, with a SARIF diagnostic naming the line.
     assert_eq!(go(&partial, &["--require-coverage"]).status.code(), Some(1));
     let out = go(&partial, &["--require-coverage", "--format", "sarif"]);
