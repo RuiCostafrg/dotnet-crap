@@ -4,7 +4,14 @@ use std::{fs, path::Path, process::Command};
 
 fn scan(root: &Path, coverage: Option<&Path>) -> std::process::Output {
     let mut command = Command::new(env!("CARGO_BIN_EXE_dotnet-crap"));
-    command.args(["--format", "json", "--threshold", "2", "--root"]);
+    command.args([
+        "--format",
+        "json",
+        "--threshold",
+        "2",
+        "--fail-on-score",
+        "--root",
+    ]);
     command.arg(root).arg("Calculator.cs");
     if let Some(path) = coverage {
         command

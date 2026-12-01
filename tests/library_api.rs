@@ -31,10 +31,15 @@ fn assert_equivalent(root: &Path, opts: &ScanOptions, cli_args: &[&str]) {
     for (format, name) in [
         (ReportFormat::Text, "text"),
         (ReportFormat::Json, "json"),
+        (ReportFormat::Xml, "xml"),
+        (ReportFormat::Html, "html"),
         (ReportFormat::Sarif, "sarif"),
     ] {
         let library = result.render(format).unwrap();
-        let output = cli(root, &[cli_args, &["--format", name]].concat());
+        let output = cli(
+            root,
+            &[cli_args, &["--format", name, "--fail-on-score"]].concat(),
+        );
         assert_eq!(
             output.status.code(),
             Some(if result.report().failed { 1 } else { 0 })
@@ -55,7 +60,7 @@ fn assert_equivalent(root: &Path, opts: &ScanOptions, cli_args: &[&str]) {
 fn assert_invalid(opts: &ScanOptions, cli_args: &[&str], message: &str) {
     let error = scan(opts).expect_err("invalid input must fail");
     assert!(format!("{error:#}").contains(message));
-    for name in ["text", "json", "sarif"] {
+    for name in ["text", "json", "xml", "html", "sarif"] {
         let output = cli(&opts.root, &[cli_args, &["--format", name]].concat());
         assert_eq!(output.status.code(), Some(2));
         assert!(output.stdout.is_empty());

@@ -14,6 +14,7 @@ fn run(root: &Path, args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_dotnet-crap"))
         .arg("--root")
         .arg(root)
+        .arg("--fail-on-score")
         .args(args)
         .output()
         .unwrap()

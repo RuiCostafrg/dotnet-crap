@@ -199,6 +199,7 @@ jobs:
             --require-coverage
             --threshold
             1
+            --fail-on-score
             ${{ matrix.library }}
       - name: Check the failing gate
         shell: bash

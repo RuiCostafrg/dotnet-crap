@@ -41,7 +41,23 @@ dotnet-crap --root . --top 10 src
 A scan without coverage scores every callable as 0% covered. The CRAP formula is
 `complexity² × (1 − coverage)³ + complexity`, with coverage between 0 and 1.
 For example, a callable with complexity 4 scores 20 at 0% coverage, 6 at 50%,
-and 4 at 100%. The default threshold is 10. Scores strictly above it fail.
+and 4 at 100%. The default threshold is 10. Scores strictly above it are violations.
+
+### Report formats and score gates
+
+Starting in 2.0.0, choose `--format text`, `json`, `xml`, `html`, or
+`sarif`. Use `--output PATH` to save a report and `--failing-only` to list
+only callables that exceed the threshold. HTML reports are self-contained.
+
+```sh
+dotnet-crap --root . --threshold 10 --failing-only --format html --output crap-report.html src
+dotnet-crap --root . --threshold 10 --fail-on-score --format json src
+```
+
+Score violations affect the exit code only with `--fail-on-score`. Reports
+still show violations and the full scan's policy result. `--require-coverage`
+and `--fail-on-empty` can each cause exit 1 independently. The 1.x releases
+enable the score gate by default.
 
 ### Scan with coverage
 
@@ -67,8 +83,8 @@ Only run `collect` with test commands and code you trust. See
 ### Adopt it on an existing codebase
 
 Save today's violations in a [baseline](docs/BASELINES.md) and commit the file.
-Later scans fail on new or worse violations. Required coverage still applies
-independently of the baseline.
+With the score gate enabled, later scans fail on new or worse violations.
+Required coverage still applies independently of the baseline.
 
 ```sh
 dotnet-crap --root . --coverage coverage.json --write-baseline crap-baseline.json src

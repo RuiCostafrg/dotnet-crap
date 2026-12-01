@@ -18,10 +18,11 @@ for violations that are **new** or **worse**.
 2. Compare in CI:
 
    ```sh
-   dotnet-crap --baseline dotnet-crap-baseline.json
+   dotnet-crap --baseline dotnet-crap-baseline.json --fail-on-score
    ```
 
-   The run fails (exit 1) if any failing callable is `new` or `worse`.
+   With `--fail-on-score`, the run exits 1 if any violating callable is `new`
+   or `worse`. Released 1.x builds enable this behavior by default.
    Existing, `unchanged` and `improved` violations pass.
 3. Refresh it deliberately when the team accepts a change, for example after
    paying down debt, with `--write-baseline PATH --overwrite-baseline`. A

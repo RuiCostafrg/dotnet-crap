@@ -9,6 +9,10 @@ pub enum ReportFormat {
     Text,
     /// Structured JSON report.
     Json,
+    /// Structured XML report.
+    Xml,
+    /// Standalone HTML report.
+    Html,
     /// SARIF 2.1.0 report.
     Sarif,
 }
@@ -129,6 +133,13 @@ pub struct Report {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub baseline: Option<BaselineSummary>,
 }
+impl Report {
+    pub(crate) fn listed(&self, failing_only: bool) -> impl Iterator<Item = &Item> {
+        self.functions
+            .iter()
+            .filter(move |item| !failing_only || item.crap > self.threshold)
+    }
+}
 /// Escape control characters before writing untrusted source names or errors to a terminal.
 pub fn terminal_safe(s: &str) -> String {
     let mut text = String::with_capacity(s.len());
@@ -174,8 +185,7 @@ pub enum TextSort {
     /// Highest CRAP score first; equal scores keep scan order.
     Crap,
 }
-/// Which callables the text report lists, and in what order. The JSON and
-/// SARIF reports always hold every callable.
+/// Which callables the text report lists, and in what order.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct TextView {
     /// Listing order.
@@ -192,11 +202,7 @@ impl TextView {
     }
     /// The callables to list, in listing order.
     fn select<'a>(&self, report: &'a Report) -> Vec<&'a Item> {
-        let mut items: Vec<&Item> = report
-            .functions
-            .iter()
-            .filter(|i| !self.failing_only || i.crap > report.threshold)
-            .collect();
+        let mut items: Vec<&Item> = report.listed(self.failing_only).collect();
         if self.sort == TextSort::Crap {
             // Stable, so equal scores keep scan order.
             items.sort_by(|a, b| b.crap.total_cmp(&a.crap));

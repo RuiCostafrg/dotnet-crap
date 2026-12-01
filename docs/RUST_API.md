@@ -218,6 +218,9 @@ These fields are public and match the current JSON output.
   by the walk; do not rely on their exact form beyond "selected inputs".
 - `verify_sources() -> dotnet_crap::Result<()>`: see below.
 - `render(ReportFormat) -> dotnet_crap::Result<String>`: see below.
+- `render_filtered(ReportFormat, bool) -> dotnet_crap::Result<String>`:
+  pass `true` to list only callables above the threshold. Scan policies and
+  baseline summaries still use the full scan.
 - `render_text(&TextView) -> String`: the text report listing only the
   callables a `TextView` selects (`sort: TextSort::Location | Crap`,
   `failing_only`, `top`), as the CLI's `--sort`, `--failing-only` and `--top`
@@ -225,7 +228,7 @@ These fields are public and match the current JSON output.
 
 ## Rendering
 
-`ReportFormat` is `Text`, `Json`, or `Sarif`.
+`ReportFormat` supports `Text`, `Json`, `Xml`, `Html`, and `Sarif`.
 
 - `render` only builds a `String`. It does not write files, and it does not
   print.

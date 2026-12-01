@@ -13,7 +13,7 @@ fn coverage_and_gates() {
     let dir = tempfile::tempdir().unwrap();
     let source = "class C {\n int F(int x) {\n if (x > 0 && x < 2) return 1;\n return 0;\n }\n}\n";
     fs::write(dir.path().join("a.cs"), source).unwrap();
-    let output = run(dir.path(), &["--format", "json"]);
+    let output = run(dir.path(), &["--format", "json", "--fail-on-score"]);
     assert_eq!(output.status.code(), Some(1));
     let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(report["functions"][0]["complexity"], 3);
@@ -48,6 +48,98 @@ fn coverage_and_gates() {
             .code(),
         Some(2)
     );
+}
+
+#[test]
+fn report_formats_filter_by_score_and_only_fail_by_opt_in() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(
+        dir.path().join("A&B.cs"),
+        "class C { int Passing() => 1; int Échec(List<int> input) => input.Count > 0 ? 1 : 0; }",
+    )
+    .unwrap();
+
+    for format in ["text", "json", "xml", "html", "sarif"] {
+        let flags = ["--threshold", "2", "--format", format];
+        let complete = run(dir.path(), &flags);
+        assert!(complete.status.success(), "{complete:?}");
+        if format != "sarif" {
+            assert!(String::from_utf8_lossy(&complete.stdout).contains("Passing"));
+        }
+
+        let filtered = run(dir.path(), &[&flags[..], &["--failing-only"]].concat());
+        assert!(filtered.status.success(), "{filtered:?}");
+        let text = String::from_utf8(filtered.stdout).unwrap();
+        assert!(text.contains("Échec"), "{text}");
+        assert!(!text.contains("Passing"), "{text}");
+        match format {
+            "xml" => {
+                let xml = roxmltree::Document::parse(&text).unwrap();
+                let report = xml.root_element();
+                assert_eq!(report.attribute("failed"), Some("true"));
+                let function = report
+                    .descendants()
+                    .find(|n| n.has_tag_name("function"))
+                    .unwrap();
+                assert_eq!(function.attribute("file"), Some("A&B.cs"));
+                assert_eq!(function.attribute("signature"), Some("Échec(List<int>)"));
+            }
+            "html" => {
+                assert!(text.starts_with("<!doctype html>"));
+                assert!(text.contains("A&amp;B.cs"));
+                assert!(text.contains("Échec(List&lt;int&gt;)"));
+            }
+            "json" => {
+                let data: serde_json::Value = serde_json::from_str(&text).unwrap();
+                assert_eq!(data["failed"], true);
+                assert_eq!(data["functions"].as_array().unwrap().len(), 1);
+                assert_eq!(data["functions"][0]["crap"], 6.0);
+            }
+            _ => {}
+        }
+        let gated = run(
+            dir.path(),
+            &[&flags[..], &["--failing-only", "--fail-on-score"]].concat(),
+        );
+        assert_eq!(gated.status.code(), Some(1), "{gated:?}");
+        assert_eq!(gated.stdout, text.as_bytes());
+    }
+
+    let path = dir.path().join("report.html");
+    let saved = run(
+        dir.path(),
+        &[
+            "--threshold",
+            "2",
+            "--format",
+            "html",
+            "--failing-only",
+            "--fail-on-score",
+            "--output",
+            path.to_str().unwrap(),
+        ],
+    );
+    assert_eq!(saved.status.code(), Some(1));
+    assert!(saved.stdout.is_empty());
+    assert!(fs::read_to_string(path).unwrap().contains("Échec"));
+
+    let report = run(
+        dir.path(),
+        &[
+            "--format",
+            "sarif",
+            "--failing-only",
+            "--require-coverage",
+            "--threshold",
+            "100",
+        ],
+    );
+    assert_eq!(report.status.code(), Some(1));
+    let sarif: serde_json::Value = serde_json::from_slice(&report.stdout).unwrap();
+    let results = sarif["runs"][0]["results"].as_array().unwrap();
+    assert_eq!(results.len(), 1);
+    assert_eq!(results[0]["ruleId"], "DNCRAP002");
+    assert!(results[0].get("locations").is_none());
 }
 #[test]
 fn dotnet_fixture() {
@@ -123,7 +215,9 @@ fn threshold_empty_missing_coverage_and_input_errors() {
     fs::write(dir.path().join("a.cs"), "class A { int F()=>1; }").unwrap();
     assert!(run(dir.path(), &["--threshold", "2"]).status.success());
     assert_eq!(
-        run(dir.path(), &["--threshold", "1.999"]).status.code(),
+        run(dir.path(), &["--threshold", "1.999", "--fail-on-score"])
+            .status
+            .code(),
         Some(1)
     );
     assert_eq!(
@@ -185,6 +279,7 @@ fn selection_deduplication_exclusions_and_output_safety() {
                 "0",
                 "--format",
                 "json",
+                "--fail-on-score",
                 "--output",
                 output_path.to_str().unwrap()
             ]
@@ -371,11 +466,13 @@ fn config_threshold_is_applied_and_cli_overrides_it() {
     let dir = config_dir(r#"{"version":1,"threshold":20}"#);
     assert_eq!(run(dir.path(), &[]).status.code(), Some(0));
     assert_eq!(
-        run(dir.path(), &["--threshold", "5"]).status.code(),
+        run(dir.path(), &["--threshold", "5", "--fail-on-score"])
+            .status
+            .code(),
         Some(1)
     );
     let dir = config_dir(r#"{"version":1,"threshold":5}"#);
-    assert_eq!(run(dir.path(), &[]).status.code(), Some(1));
+    assert_eq!(run(dir.path(), &["--fail-on-score"]).status.code(), Some(1));
     assert_eq!(
         run(dir.path(), &["--threshold", "20"]).status.code(),
         Some(0)
@@ -493,7 +590,12 @@ fn no_ignore_and_gitignore_are_honored() {
 fn no_config_ignores_an_invalid_discovered_file() {
     let dir = config_dir("{ not json");
     assert_eq!(run(dir.path(), &[]).status.code(), Some(2));
-    assert_eq!(run(dir.path(), &["--no-config"]).status.code(), Some(1));
+    assert_eq!(
+        run(dir.path(), &["--no-config", "--fail-on-score"])
+            .status
+            .code(),
+        Some(1)
+    );
 }
 
 #[test]
@@ -722,7 +824,7 @@ fn text_view_sorts_filters_and_limits_listing() {
          }\n";
     fs::write(dir.path().join("k.cs"), source).unwrap();
     let names = |args: &[&str]| -> (Vec<String>, String) {
-        let mut all = vec!["--threshold", "5"];
+        let mut all = vec!["--threshold", "5", "--fail-on-score"];
         all.extend_from_slice(args);
         let out = run(dir.path(), &all);
         assert_eq!(out.status.code(), Some(1), "{out:?}");
@@ -754,7 +856,6 @@ fn text_view_sorts_filters_and_limits_listing() {
     assert_eq!(listed, ["A"]);
     for bad in [
         &["--top", "0"][..],
-        &["--format", "json", "--failing-only"],
         &["--format", "sarif", "--sort", "location"],
     ] {
         let out = run(dir.path(), bad);
@@ -816,7 +917,16 @@ fn changed_since_scores_only_files_changed_from_the_merge_base() {
     fs::write(root.join("C.cs"), body("C")).unwrap();
     fs::write(root.join("Ignored.cs"), body("Ignored")).unwrap();
     fs::remove_file(root.join("D.cs")).unwrap();
-    let out = run(root, &["--changed-since", "main", "--format", "json"]);
+    let out = run(
+        root,
+        &[
+            "--changed-since",
+            "main",
+            "--format",
+            "json",
+            "--fail-on-score",
+        ],
+    );
     assert_eq!(out.status.code(), Some(1), "{out:?}");
     assert_eq!(scored_files(&out), ["A.cs", "B.cs", "C.cs"]);
     // Selection still applies to the changed files.

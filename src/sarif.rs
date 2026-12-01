@@ -14,6 +14,7 @@ pub fn render(
     root: &Path,
     require_coverage: bool,
     fail_on_empty: bool,
+    failing_only: bool,
 ) -> Result<String> {
     let mut results = Vec::new();
     let mut occurrences = BTreeMap::new();
@@ -28,6 +29,9 @@ pub fn render(
             item.file, item.kind, item.name, occurrence
         );
         *occurrence += 1;
+        if failing_only && item.crap <= report.threshold {
+            continue;
+        }
         if item.crap > report.threshold {
             let mut score = result(
                 "DNCRAP001",
@@ -76,7 +80,7 @@ pub fn render(
     }
     // Baselined violations that are gone: SARIF's `absent` state reports them
     // as resolved, without failing anything.
-    for entry in resolved {
+    for entry in resolved.iter().filter(|_| !failing_only) {
         let mut absent = result(
             "DNCRAP001",
             format!(
@@ -98,6 +102,22 @@ pub fn render(
             "region":{"startLine":entry.line}
         }}]);
         results.push(absent);
+    }
+    if failing_only
+        && require_coverage
+        && report.functions.iter().any(|item| {
+            item.crap <= report.threshold
+                && (item.coverage.is_none() || !item.unevidenced_lines.is_empty())
+        })
+    {
+        results.push(result(
+            "DNCRAP002",
+            "Required coverage is missing for one or more callables hidden by --failing-only"
+                .into(),
+            None,
+            "filtered-coverage",
+            json!({}),
+        ));
     }
     if fail_on_empty && report.functions.is_empty() {
         results.push(result(

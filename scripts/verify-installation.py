@@ -226,11 +226,12 @@ def smoke(binary, version, fixture):
     """Exercise documented CLI behavior of the installed executable."""
     if run([binary, '--version']).strip() != f'{PACKAGE} {version}':
         raise ValueError('Installed version does not match the expected release')
-    run([binary, '--help'])
+    help_text = run([binary, '--help'])
     scan = [binary, '--root', fixture, '--fail-on-empty']
     run([*scan, '--threshold', '100'])
     # The strictest gate must fail: no CRAP score may survive a zero threshold.
-    run([*scan, '--threshold', '0'], expected=1)
+    score_gate = ['--fail-on-score'] if '--fail-on-score' in help_text else []
+    run([*scan, '--threshold', '0', *score_gate], expected=1)
 
 
 class QuietHandler(http.server.SimpleHTTPRequestHandler):

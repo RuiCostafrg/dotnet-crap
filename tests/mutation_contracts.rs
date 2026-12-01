@@ -82,6 +82,39 @@ fn coverage_ownership_and_locations_use_exact_callable_boundaries() {
 }
 
 #[test]
+fn sparse_coverage_counts_only_owned_executable_lines() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = "class C {
+  int Outer(int x) {
+    const int constant = 2;
+    int pending;
+    int initialized = x;
+    int Local(int n) =>
+      n > 0 ? 1 : 0;
+    pending = Local(initialized);
+    return pending + constant;
+  }
+}
+";
+    fs::write(dir.path().join("C.cs"), source).unwrap();
+    let path = coverage(dir.path(), source, serde_json::json!({"6":1,"8":1}));
+    let output = scan(
+        dir.path(),
+        &["--format", "json", "--coverage", path.to_str().unwrap()],
+    );
+    assert!(output.status.success(), "{output:?}");
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let functions = report["functions"].as_array().unwrap();
+    assert_eq!(functions.len(), 2);
+    assert_eq!(functions[0]["name"], "Outer");
+    assert_eq!(functions[0]["unevidenced_lines"], serde_json::json!([5, 9]));
+    assert_eq!(functions[0]["coverage"].as_f64(), Some(1.0 / 3.0));
+    assert_eq!(functions[1]["name"], "Local");
+    assert_eq!(functions[1]["unevidenced_lines"], serde_json::json!([7]));
+    assert_eq!(functions[1]["coverage"].as_f64(), Some(0.5));
+}
+
+#[test]
 fn switch_arms_and_initialized_auto_properties_are_distinct() {
     let dir = tempfile::tempdir().unwrap();
     fs::write(

@@ -2,6 +2,10 @@
 
 Use `--format sarif` to write SARIF 2.1.0, optionally with `--output report.sarif`.
 Gate failures retain the CLI's normal exit codes and still produce a report.
+Starting in 2.0.0, use `--fail-on-score` to make score violations affect
+the exit code. With `--failing-only`, findings for callables at or below the
+threshold are omitted. Missing required coverage hidden by the filter is
+reported as a scan-level diagnostic.
 
 - `DNCRAP001`: callable CRAP strictly above the threshold.
 - `DNCRAP002`: callable missing coverage, or with executable lines that have no

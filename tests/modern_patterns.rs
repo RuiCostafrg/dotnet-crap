@@ -16,6 +16,7 @@ fn scan(file: &str, coverage: Option<&std::path::Path>, threshold: &str) -> std:
         "json",
         "--threshold",
         threshold,
+        "--fail-on-score",
     ]);
     if let Some(path) = coverage {
         command

@@ -4,6 +4,9 @@ Since 1.0.0, `dotnet-crap` follows [Semantic Versioning](https://semver.org/).
 This page defines what that promises. A change that breaks anything listed under
 *Stable* needs a new major version.
 
+Version 2.0.0 makes the score exit gate opt-in. Add `--fail-on-score` when
+migrating CI from 1.x. The other guarantees below carry forward into 2.x.
+
 ## Stable in 1.x
 
 - **Command line.** Every flag, its meaning and its default, for scans and for

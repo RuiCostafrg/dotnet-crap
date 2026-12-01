@@ -48,6 +48,38 @@ fn cli(root: &Path, args: &[&str]) -> std::process::Output {
 }
 
 #[test]
+fn whole_conditionals_after_file_scoped_namespace_keep_callable_scores() {
+    let dir = tree(&[(
+        "Features.cs",
+        "namespace Example;
+#if TARGET
+class Feature { int Available() => 1; }
+#endif
+class Common {
+    int Score(int value) {
+#if TARGET
+        if (value < 0) return 0;
+#else
+        if (value > 10) return 10;
+#endif
+        return value;
+    }
+}
+",
+    )]);
+
+    // Both conditionals surround complete constructs and parse as written.
+    // The method and both runtime decisions appear regardless of the symbols.
+    let expected = [(3, "Available".to_owned(), 1), (6, "Score".to_owned(), 3)];
+    assert_eq!(callables(dir.path(), &[]), expected);
+    assert_eq!(callables(dir.path(), &["TARGET"]), expected);
+
+    let result = scan(&options(dir.path(), &[])).unwrap();
+    assert_eq!(result.report().functions[0].scope, "Example.Feature");
+    assert_eq!(result.report().functions[1].scope, "Example.Common");
+}
+
+#[test]
 fn split_declaration_scans_with_and_without_its_symbol() {
     let dir = tree(&[("C.cs", SPLIT)]);
     assert_eq!(callables(dir.path(), &[]), [(12, "G".to_owned(), 2)]);

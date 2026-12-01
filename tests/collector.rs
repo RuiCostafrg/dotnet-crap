@@ -86,6 +86,18 @@ pathlib.Path(sys.argv[1], 'coverage.cobertura.xml').write_text(f'<coverage><pack
 }
 
 #[test]
+fn invalid_destination_filename_is_rejected_before_running_the_command() {
+    let (dir, mut options) = fixture("import pathlib; pathlib.Path('executed').touch()");
+    options.output = dir.path().join("invalid\0.json");
+
+    assert_eq!(
+        collect(&options).unwrap_err().kind(),
+        dotnet_crap::ErrorKind::Output
+    );
+    assert!(!dir.path().join("executed").exists());
+}
+
+#[test]
 /// CC 2 and one of two lines hit independently imply CRAP 2.5 with exact original-byte hashes.
 fn fresh_collection_preserves_zero_hits_hashes_and_hand_derived_scores() {
     let (_dir, options) = fixture(REPORT);
