@@ -186,6 +186,15 @@ jobs:
             --threshold
             5
             ${{ matrix.library }}
+      - name: Select the score gate flag for this release
+        id: gate
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          # Releases before 2.0.0 reject --fail-on-score and fail on scores without it.
+          if [[ "$VERSION" =~ ^([0-9]+)\. ]] && (( BASH_REMATCH[1] >= 2 )); then
+            echo 'flag=--fail-on-score' >> "$GITHUB_OUTPUT"
+          fi
       - name: Failing gate still emits SARIF
         id: failing
         continue-on-error: true
@@ -202,7 +211,7 @@ jobs:
             --require-coverage
             --threshold
             1
-            --fail-on-score
+            ${{ steps.gate.outputs.flag }}
             ${{ matrix.library }}
       - name: Check actual gate results and SARIF
         env:
