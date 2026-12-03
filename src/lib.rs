@@ -42,6 +42,7 @@ mod placement;
 mod preprocess;
 /// Report model and text rendering.
 mod report;
+mod report_markup;
 /// Input path resolution and source file discovery.
 mod selection;
 /// Source byte decoding.
@@ -219,25 +220,48 @@ impl ScanResult {
     }
     /// Render the report using the policies captured by the scan.
     pub fn render(&self, format: ReportFormat) -> Result<String> {
+        self.render_filtered(format, false)
+    }
+    /// Render a report with an optional score filter. Scan policy is unchanged.
+    pub fn render_filtered(&self, format: ReportFormat, failing_only: bool) -> Result<String> {
         let report = &self.report;
-        let output = if format == ReportFormat::Sarif {
-            format!(
+        let output = match format {
+            ReportFormat::Sarif => format!(
                 "{}\n",
                 sarif::render(
                     report,
                     &self.resolved,
                     &self.root,
                     self.require_coverage,
-                    self.fail_on_empty
+                    self.fail_on_empty,
+                    failing_only,
                 )?
-            )
-        } else if format == ReportFormat::Json {
-            format!(
+            ),
+            ReportFormat::Json if failing_only => {
+                let mut filtered = serde_json::to_value(report).kind(ErrorKind::Render)?;
+                filtered["functions"]
+                    .as_array_mut()
+                    .expect("report functions serialize as an array")
+                    .retain(|item| {
+                        item["crap"]
+                            .as_f64()
+                            .is_some_and(|score| score > report.threshold)
+                    });
+                format!(
+                    "{}\n",
+                    serde_json::to_string_pretty(&filtered).kind(ErrorKind::Render)?
+                )
+            }
+            ReportFormat::Json => format!(
                 "{}\n",
                 serde_json::to_string_pretty(report).kind(ErrorKind::Render)?
-            )
-        } else {
-            report::render_text(report, self.require_coverage, &TextView::default())
+            ),
+            ReportFormat::Xml => report_markup::xml(report, failing_only),
+            ReportFormat::Html => report_markup::html(report, failing_only),
+            ReportFormat::Text => self.render_text(&TextView {
+                failing_only,
+                ..TextView::default()
+            }),
         };
         Ok(output)
     }

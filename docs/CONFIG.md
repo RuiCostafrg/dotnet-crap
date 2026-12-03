@@ -24,7 +24,7 @@
 | Field | Type | Meaning |
 | --- | --- | --- |
 | `version` | integer, required | Must be `1`; anything else is rejected. |
-| `threshold` | number | Finite and `>= 0`. Scores strictly above it fail. |
+| `threshold` | number | Finite and `>= 0`. Scores strictly above it are violations. |
 | `include` | string list | Keep only files matching one of these globs. |
 | `exclude` | string list | Drop files matching any of these globs. |
 | `respect_ignore_files` | boolean | Honor `.gitignore` / `.ignore` files. |

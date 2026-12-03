@@ -99,7 +99,7 @@ jobs:
           target/tool/dotnet-crap --version
           target/tool/dotnet-crap --root examples/Fixture --threshold 100 --fail-on-empty
           set +e
-          target/tool/dotnet-crap --root examples/Fixture --threshold 0
+          target/tool/dotnet-crap --root examples/Fixture --threshold 0 --fail-on-score
           code=$?
           set -e
           test "$code" = 1

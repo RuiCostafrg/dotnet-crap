@@ -198,7 +198,7 @@ jobs:
           [[ "$(target/tool/dotnet-crap --version)" == "dotnet-crap $VERSION" ]]
           target/tool/dotnet-crap --root examples/Fixture --threshold 100 --fail-on-empty
           status=0
-          target/tool/dotnet-crap --root examples/Fixture --threshold 0 || status=$?
+          target/tool/dotnet-crap --root examples/Fixture --threshold 0 --fail-on-score || status=$?
           [[ "$status" == 1 ]]
       - name: Validate the exact asset set
         env:

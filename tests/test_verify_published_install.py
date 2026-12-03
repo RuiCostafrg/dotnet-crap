@@ -54,9 +54,10 @@ class PublishedInstall(unittest.TestCase):
         binary = self.root / 'dotnet-crap'
         binary.write_bytes(self.archive())
         with patch.dict('os.environ', GH_TOKEN='must-not-reach-program', GITHUB_TOKEN='nor-this'):
-            with patch.object(install, 'run', side_effect=['dotnet-crap 0.1.0', '', '']) as run:
+            with patch.object(install, 'run', side_effect=['dotnet-crap 0.1.0', '', '--fail-on-score', '']) as run:
                 install.check_binary(binary, self.assets, [TARGET], '0.1.0', self.args.fixture)
-        self.assertEqual(len(run.call_args_list), 3)
+        self.assertEqual(len(run.call_args_list), 4)
+        self.assertIn('--fail-on-score', run.call_args_list[-1].args[0])
         self.assertEqual(run.call_args_list[-1].kwargs['expected'], 1)
         for call in run.call_args_list:
             self.assertNotIn('GH_TOKEN', call.kwargs['env'])
@@ -119,7 +120,8 @@ class PublishedInstall(unittest.TestCase):
 
         with patch.object(install, 'run', side_effect=fake) as run:
             install.tool(self.args, work)
-        self.assertEqual(len(run.call_args_list), 4)
+        self.assertEqual(len(run.call_args_list), 5)
+        self.assertNotIn('--fail-on-score', run.call_args_list[-1].args[0])
 
 
     def package(self, path, entries):
@@ -206,7 +208,8 @@ class PublishedInstall(unittest.TestCase):
         with patch.object(install, 'download', side_effect=fake_download), \
                 patch.object(install, 'run', side_effect=fake) as run:
             install.nuget(self.args, work)
-        self.assertEqual(len(run.call_args_list), 4)
+        self.assertEqual(len(run.call_args_list), 5)
+        self.assertNotIn('--fail-on-score', run.call_args_list[-1].args[0])
 
     def restore(self, destination, package):
         """Lay out a package the way `dotnet tool install --tool-path` stores it."""

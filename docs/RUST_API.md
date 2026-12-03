@@ -1,12 +1,11 @@
 # Rust library API
 
 The `dotnet_crap` library is the scanning and rendering core behind the
-`dotnet-crap` CLI. Rust code can scan C# sources and render text, JSON, or SARIF
-reports without starting the CLI process. The source crate is version 0.2.0
-(unreleased) and this repository has no crates.io publishing workflow, so consume
-it from a local path or a git revision. No semantic-versioning guarantee is made
-for this surface yet: it is outside the 1.x stability guarantee in the
-[compatibility policy](COMPATIBILITY.md).
+`dotnet-crap` CLI. Rust code can scan C# sources and render text, JSON, XML,
+HTML, or SARIF reports without starting the CLI process. This repository has no
+crates.io publishing workflow, so consume the crate from a local path or a git
+revision. The [compatibility policy](COMPATIBILITY.md) excludes this API from
+the stability guarantee.
 
 The documented surface is:
 
@@ -129,8 +128,9 @@ it holds at most one file's bytes per worker.
   the scan. The CLI reports these as exit **2**.
 - **`Ok(ScanResult)` with `report().failed == true`**: the scan succeeded but a
   policy gate failed (score above threshold, missing required coverage, or
-  a scan with no callables and `fail_on_empty`). The CLI reports this as exit
-  **1**. The result is still returned, so the report can be rendered.
+  a scan with no callables and `fail_on_empty`). The result is still returned,
+  so the report can be rendered. The CLI exits **1** for completeness failures.
+  Score violations affect the CLI exit code only with `--fail-on-score`.
 - **`Ok(ScanResult)` with `report().failed == false`**: passing. The CLI exits **0**.
 
 The library does not map outcomes to process exit codes. The bundled example
@@ -218,6 +218,9 @@ These fields are public and match the current JSON output.
   by the walk; do not rely on their exact form beyond "selected inputs".
 - `verify_sources() -> dotnet_crap::Result<()>`: see below.
 - `render(ReportFormat) -> dotnet_crap::Result<String>`: see below.
+- `render_filtered(ReportFormat, bool) -> dotnet_crap::Result<String>`:
+  pass `true` to list only callables above the threshold. Scan policies and
+  baseline summaries still use the full scan.
 - `render_text(&TextView) -> String`: the text report listing only the
   callables a `TextView` selects (`sort: TextSort::Location | Crap`,
   `failing_only`, `top`), as the CLI's `--sort`, `--failing-only` and `--top`
@@ -225,7 +228,7 @@ These fields are public and match the current JSON output.
 
 ## Rendering
 
-`ReportFormat` is `Text`, `Json`, or `Sarif`.
+`ReportFormat` supports `Text`, `Json`, `Xml`, `Html`, and `Sarif`.
 
 - `render` only builds a `String`. It does not write files, and it does not
   print.
@@ -346,8 +349,7 @@ It is public and shares the API's current lack of a stability guarantee.
 
 ## Not in this API
 
-- Git or GitHub pull-request selection, configuration files, and baselines.
-- XML or HTML output.
+- Git or GitHub pull-request selection and configuration files.
 - Microsoft coverage and OpenCover adapters (the explicit Coverlet collector is
   available separately from scanning).
 - Semantic (Roslyn) analysis.

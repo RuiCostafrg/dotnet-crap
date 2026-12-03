@@ -54,6 +54,12 @@ def check_bytes(executable, assets, targets):
         raise ValueError(f'{executable}: installed bytes differ from authenticated archives')
 
 
+def check_score_gate(executable, fixture, env):
+    help_text = run([str(executable), '--help'], env=env)
+    score_gate = ['--fail-on-score'] if '--fail-on-score' in help_text else []
+    run([str(executable), '--root', str(fixture), '--threshold', '0', *score_gate], env=env, expected=1)
+
+
 def check_binary(executable, assets, targets, version, fixture):
     executable = executable.resolve()
     check_bytes(executable, assets, targets)
@@ -62,7 +68,7 @@ def check_binary(executable, assets, targets, version, fixture):
     if run([str(executable), '--version'], env=env) != f'dotnet-crap {version}':
         raise ValueError('installed version differs from expected release')
     run([str(executable), '--root', str(fixture), '--threshold', '100', '--fail-on-empty'], env=env)
-    run([str(executable), '--root', str(fixture), '--threshold', '0'], env=env, expected=1)
+    check_score_gate(executable, fixture, env)
 
 
 def shell(args, work):
@@ -197,7 +203,7 @@ def tool(args, work, source=None):
     if run([str(shim), '--version'], env=env) != f'dotnet-crap {args.version}':
         raise ValueError('installed .NET launcher reports wrong version')
     run([str(shim), '--root', str(args.fixture), '--threshold', '100', '--fail-on-empty'], env=env)
-    run([str(shim), '--root', str(args.fixture), '--threshold', '0'], env=env, expected=1)
+    check_score_gate(shim, args.fixture, env)
 
 
 def check_restored(args, destination):

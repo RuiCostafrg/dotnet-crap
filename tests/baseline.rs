@@ -111,14 +111,14 @@ fn one_complex() -> Project {
 fn writing_then_comparing_the_same_code_passes() {
     let p = one_complex();
     assert_eq!(
-        code(&p.run(&[])),
+        code(&p.run(&["--fail-on-score"])),
         1,
         "the violation fails without a baseline"
     );
     let written = p.write_baseline(&[]);
     assert_eq!(code(&written), 0);
     assert!(stderr(&written).contains("wrote baseline with 1 entries to"));
-    let compared = p.compare(&[]);
+    let compared = p.compare(&["--fail-on-score"]);
     assert_eq!(code(&compared), 0, "{}", stderr(&compared));
     let text = stdout(&compared);
     assert!(text.contains("CRAP=12.00 [unchanged]\n"), "{text}");
@@ -134,8 +134,9 @@ fn writing_then_comparing_the_same_code_passes() {
 fn the_report_is_still_rendered_when_writing() {
     let p = one_complex();
     let plain = p.run(&[]);
-    let written = p.write_baseline(&[]);
+    let written = p.write_baseline(&["--fail-on-score"]);
     assert_eq!(stdout(&written), stdout(&plain));
+    assert_eq!(code(&written), 0);
     let json = p.json(&[
         "--write-baseline",
         p.root().join("other.json").to_str().unwrap(),
@@ -147,14 +148,19 @@ fn the_report_is_still_rendered_when_writing() {
 }
 
 #[test]
-fn a_new_violation_fails_and_is_marked() {
+fn a_new_violation_is_marked_and_fails_only_with_the_score_gate() {
     let p = one_complex();
     p.write_baseline(&[]);
     p.write(
         "A.cs",
         &class("A", &[("Simple", 0), ("Complex", 2), ("Fresh", 3)]),
     );
-    let output = p.compare(&[]);
+    let ungated = p.compare(&["--format", "json"]);
+    assert_eq!(code(&ungated), 0);
+    let report: Value = serde_json::from_slice(&ungated.stdout).unwrap();
+    assert_eq!(report["baseline"]["new"], 1);
+    assert_eq!(report["failed"], true);
+    let output = p.compare(&["--fail-on-score"]);
     assert_eq!(code(&output), 1);
     let text = stdout(&output);
     assert!(text.contains("Fresh complexity=4"), "{text}");
@@ -171,7 +177,8 @@ fn a_baselined_callable_that_gets_worse_fails() {
     let p = one_complex();
     p.write_baseline(&[]);
     p.write("A.cs", &class("A", &[("Simple", 0), ("Complex", 3)]));
-    let output = p.compare(&[]);
+    assert_eq!(code(&p.compare(&[])), 0);
+    let output = p.compare(&["--fail-on-score"]);
     assert_eq!(code(&output), 1);
     let text = stdout(&output);
     assert!(text.contains("CRAP=20.00 [worse, was 12.00]\n"), "{text}");
@@ -186,7 +193,7 @@ fn an_improved_callable_passes_and_a_fixed_one_is_resolved() {
     let p = Project::new(&[("A.cs", class("A", &[("Big", 4), ("Other", 2)]))]);
     p.write_baseline(&[]);
     p.write("A.cs", &class("A", &[("Big", 3), ("Other", 0)]));
-    let output = p.compare(&[]);
+    let output = p.compare(&["--fail-on-score"]);
     assert_eq!(code(&output), 0, "{}", stderr(&output));
     let text = stdout(&output);
     assert!(
@@ -208,14 +215,14 @@ fn formatting_comments_renames_and_moves_keep_matching() {
         "A.cs",
         "class A {\n // note\n int Simple(int a) { return 0; }\n /* c */ int Renamed ( int a ) { if (a>1) return 1; if (a>2) return 2; return 0; } // end\n}\n",
     );
-    assert_eq!(code(&p.compare(&[])), 0);
+    assert_eq!(code(&p.compare(&["--fail-on-score"])), 0);
     // The file renamed and the method moved to another class.
     fs::remove_file(p.root().join("A.cs")).unwrap();
     p.write(
         "sub/B.cs",
         "namespace N { class Other { int Renamed(int a) { if (a > 1) return 1; if (a > 2) return 2; return 0; } } }\n",
     );
-    let output = p.compare(&[]);
+    let output = p.compare(&["--fail-on-score"]);
     assert_eq!(code(&output), 0, "{}", stdout(&output));
     assert!(stdout(&output).contains("[unchanged]"));
 }
@@ -231,10 +238,11 @@ fn baseline_move_pairs_files_that_matching_alone_cannot() {
     fs::remove_dir_all(p.root().join("b")).unwrap();
     p.write("x/P.cs", &same);
     p.write("y/P.cs", &same);
-    let output = p.compare(&[]);
+    let output = p.compare(&["--fail-on-score"]);
     assert_eq!(code(&output), 1);
     assert!(stdout(&output).contains("[new]"));
     let moved = p.compare(&[
+        "--fail-on-score",
         "--baseline-move",
         "a/P.cs=x/P.cs",
         "--baseline-move",
@@ -384,16 +392,17 @@ fn the_config_key_resolves_against_the_config_file_and_can_be_overridden() {
         .current_dir(std::env::temp_dir())
         .arg("--root")
         .arg(p.root())
+        .arg("--fail-on-score")
         .output()
         .unwrap();
     assert_eq!(code(&from_elsewhere), 0, "{}", stderr(&from_elsewhere));
     assert!(stdout(&from_elsewhere).contains("[unchanged]"));
     // `--no-baseline` brings the violation back.
-    assert_eq!(code(&p.run(&["--no-baseline"])), 1);
+    assert_eq!(code(&p.run(&["--no-baseline", "--fail-on-score"])), 1);
     // The command line wins over the config.
     let other = p.root().join("other.json");
     fs::write(&other, r#"{"version":1,"threshold":10.0,"entries":[]}"#).unwrap();
-    let output = p.run(&["--baseline", other.to_str().unwrap()]);
+    let output = p.run(&["--baseline", other.to_str().unwrap(), "--fail-on-score"]);
     assert_eq!(code(&output), 1);
     assert!(stdout(&output).contains("[new]"));
     // Writing replaces comparing, even a configured baseline, and may refresh it.
@@ -404,7 +413,7 @@ fn the_config_key_resolves_against_the_config_file_and_can_be_overridden() {
     ]);
     assert_eq!(code(&written), 0, "{}", stderr(&written));
     // Without a `--config`, the key is not read from a file that is not found.
-    assert_eq!(code(&p.run(&["--no-config"])), 1);
+    assert_eq!(code(&p.run(&["--no-config", "--fail-on-score"])), 1);
 }
 
 #[test]

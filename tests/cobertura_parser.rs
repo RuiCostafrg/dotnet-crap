@@ -204,6 +204,35 @@ fn unselected_root_files_are_ignored_without_basename_guessing() {
 }
 
 #[test]
+fn selected_prefix_wins_over_an_unselected_root_namesake() {
+    let mut fixture = Fixture::new();
+    fixture.source("lib/A.cs", "a\nb\n");
+    fixture.unselected("A.cs", "x\ny\n");
+    fixture.report(&document(&["lib".into()], &[class("A.cs", &[(2, 3)])]));
+
+    assert_eq!(
+        fixture.parse().unwrap(),
+        BTreeMap::from([("lib/A.cs".into(), BTreeMap::from([(2, 3)]))])
+    );
+}
+
+#[test]
+fn missing_prefix_falls_back_to_an_existing_unselected_root_file() {
+    let mut fixture = Fixture::new();
+    fixture.source("lib/A.cs", "a\nb\n");
+    fixture.unselected("B.cs", "x\ny\n");
+    fixture.report(&document(
+        &["missing".into(), "lib".into()],
+        &[class("A.cs", &[(2, 3)]), class("B.cs", &[(1, 9)])],
+    ));
+
+    assert_eq!(
+        fixture.parse().unwrap(),
+        BTreeMap::from([("lib/A.cs".into(), BTreeMap::from([(2, 3)]))])
+    );
+}
+
+#[test]
 /// Retain exact root-relative identities without searching the tree by suffix.
 fn root_fallback_handles_an_exact_relative_file_when_prefixes_miss() {
     let mut fixture = Fixture::new();
@@ -230,6 +259,22 @@ fn unknown_relative_filename_is_not_suffix_matched() {
 
     let error = format!("{:#}", fixture.parse().unwrap_err());
     assert!(error.contains("does not resolve"), "{error}");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_file_in_place_of_a_source_directory_is_an_io_error() {
+    let mut fixture = Fixture::new();
+    fixture.source("src/A.cs", "a\nb\n");
+    fs::remove_file(fixture.root().join("src/A.cs")).unwrap();
+    fs::remove_dir(fixture.root().join("src")).unwrap();
+    fixture.unselected("src", "no longer a directory");
+    fixture.report(&document(&[], &[class("src/A.cs", &[(1, 1)])]));
+
+    assert_eq!(
+        fixture.parse().unwrap_err().kind(),
+        dotnet_crap::ErrorKind::Io
+    );
 }
 
 #[test]
@@ -643,6 +688,22 @@ fn ordinary_underscore_directory_is_an_exact_local_path() {
     fixture.source("_/A.cs", "a\nb\n");
     fixture.report(&document(&[], &[class("_/A.cs", &[(1, 1)])]));
     assert_eq!(fixture.parse().unwrap()["_/A.cs"], BTreeMap::from([(1, 1)]));
+}
+
+#[test]
+fn valid_xml_at_the_size_limit_preserves_evidence() {
+    const LIMIT: usize = 16 * 1024 * 1024;
+    let mut fixture = Fixture::new();
+    fixture.source("A.cs", "a\nb\n");
+    let mut xml = document(&[], &[class("A.cs", &[(2, 3)])]);
+    xml.extend(std::iter::repeat_n(' ', LIMIT - xml.len()));
+    assert_eq!(xml.len(), LIMIT);
+    fixture.report(&xml);
+
+    assert_eq!(
+        fixture.parse().unwrap(),
+        BTreeMap::from([("A.cs".into(), BTreeMap::from([(2, 3)]))])
+    );
 }
 
 #[test]

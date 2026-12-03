@@ -161,7 +161,7 @@ launcher="$tool/dotnet-crap"
 "$launcher" --version | grep -qF "$version" || fail "installed launcher did not report version $version"
 "$launcher" --root examples/Fixture --threshold 100 --fail-on-empty > "$work/fixture-pass.out"
 set +e
-"$launcher" --root examples/Fixture --threshold 0 > "$work/fixture-fail.out" 2>&1
+"$launcher" --root examples/Fixture --threshold 0 --fail-on-score > "$work/fixture-fail.out" 2>&1
 fail_code=$?
 set -e
 [[ "$fail_code" -eq 1 ]] || fail "threshold 0 should exit 1 through the launcher, got $fail_code"

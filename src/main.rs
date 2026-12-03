@@ -47,7 +47,7 @@ struct Args {
     /// Score threshold [default: 10, or the config value]
     #[arg(long)]
     threshold: Option<f64>,
-    #[arg(long, default_value = "text", value_parser = ["text", "json", "sarif"])]
+    #[arg(long, default_value = "text", value_parser = ["text", "json", "xml", "html", "sarif"])]
     format: String,
     #[arg(long)]
     output: Option<PathBuf>,
@@ -58,9 +58,12 @@ struct Args {
     /// List at most N callables in the text report
     #[arg(long, value_name = "N", value_parser = parse_count)]
     top: Option<NonZeroUsize>,
-    /// List only callables above the threshold in the text report
+    /// List only callables above the threshold
     #[arg(long)]
     failing_only: bool,
+    /// Exit 1 for score violations (new or worse violations when using a baseline)
+    #[arg(long)]
+    fail_on_score: bool,
     #[arg(long)]
     coverage: Option<PathBuf>,
     #[arg(long, overrides_with = "no_require_coverage")]
@@ -93,7 +96,7 @@ struct Args {
     /// Override a config `partial_unparsed: true`
     #[arg(long, overrides_with = "partial_unparsed")]
     no_partial_unparsed: bool,
-    /// Compare with this baseline: only new or worse violations fail
+    /// Compare with this baseline so `--fail-on-score` applies only to new or worse violations
     /// [default: the config `baseline`]
     #[arg(long, value_name = "PATH", conflicts_with_all = ["no_baseline", "write_baseline"])]
     baseline: Option<PathBuf>,
@@ -268,8 +271,8 @@ fn run(args: Args) -> Result<bool> {
         resolved.baseline
     };
     let view = text_view(args.sort.as_deref(), args.top, args.failing_only);
-    if args.format != "text" && (args.sort.is_some() || args.top.is_some() || args.failing_only) {
-        anyhow::bail!("--sort, --top and --failing-only apply only to --format text");
+    if args.format != "text" && (args.sort.is_some() || args.top.is_some()) {
+        anyhow::bail!("--sort and --top apply only to --format text");
     }
     if args.changed_since.is_some() && args.write_baseline.is_some() {
         anyhow::bail!("--write-baseline records the whole selection; it cannot be combined with --changed-since");
@@ -302,13 +305,15 @@ fn run(args: Args) -> Result<bool> {
     }
     let format = match args.format.as_str() {
         "json" => ReportFormat::Json,
+        "xml" => ReportFormat::Xml,
+        "html" => ReportFormat::Html,
         "sarif" => ReportFormat::Sarif,
         _ => ReportFormat::Text,
     };
     let output = if format == ReportFormat::Text {
         result.render_text(&view)
     } else {
-        result.render(format)?
+        result.render_filtered(format, args.failing_only)?
     };
     result.verify_sources()?;
     if let Some(path) = args.output {
@@ -323,7 +328,7 @@ fn run(args: Args) -> Result<bool> {
             path.display()
         );
     }
-    Ok(result.report().failed)
+    Ok(result.completeness_failed() || (args.fail_on_score && result.report().failed))
 }
 /// Parse CLI arguments and translate pass, policy failure and input errors into exits 0, 1 and 2.
 fn main() {

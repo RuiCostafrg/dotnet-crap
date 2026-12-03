@@ -6,7 +6,7 @@ fn scan(root: &Path, args: &[&str]) -> (i32, Value) {
     let output = Command::new(env!("CARGO_BIN_EXE_dotnet-crap"))
         .arg("--root")
         .arg(root)
-        .args(["--format", "sarif"])
+        .args(["--format", "sarif", "--fail-on-score"])
         .args(args)
         .output()
         .unwrap();
@@ -198,7 +198,7 @@ fn unicode_uri_regions_and_fingerprints_are_deterministic() {
             .arg(dir.path())
             .args(["--format", "sarif", "--coverage"])
             .arg(&coverage)
-            .args(["--require-coverage", "--threshold", "0"])
+            .args(["--require-coverage", "--threshold", "0", "--fail-on-score"])
             .output()
             .unwrap(),
     );
@@ -219,7 +219,14 @@ fn staged_output_keeps_failed_reports_and_protects_source() {
     let status = Command::new(env!("CARGO_BIN_EXE_dotnet-crap"))
         .arg("--root")
         .arg(dir.path())
-        .args(["--format", "sarif", "--threshold", "0", "--output"])
+        .args([
+            "--format",
+            "sarif",
+            "--threshold",
+            "0",
+            "--fail-on-score",
+            "--output",
+        ])
         .arg(&output)
         .output()
         .unwrap();

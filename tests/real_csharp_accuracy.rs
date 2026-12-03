@@ -23,6 +23,7 @@ fn check(file: &str, name: &str, complexity: u64, lines: &[(&str, u64)], expecte
                 "json",
                 "--threshold",
                 &threshold,
+                "--fail-on-score",
                 file,
             ])
             .output()
@@ -129,7 +130,7 @@ fn execute_accuracy_fixtures_with_sdk() {
         return;
     }
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/accuracy");
-    let files = ["Switch.cs", "Branches.cs", "Nested.cs"];
+    let files = ["Switch.cs", "Branches.cs", "Nested.cs", "StateMachines.cs"];
     let snapshot: Vec<_> = files
         .iter()
         .map(|file| fs::read(root.join(file)).unwrap())
@@ -185,6 +186,7 @@ fn execute_accuracy_fixtures_with_sdk() {
                     "json",
                     "--threshold",
                     threshold,
+                    "--fail-on-score",
                 ])
                 .output()
                 .unwrap()
@@ -196,12 +198,12 @@ fn execute_accuracy_fixtures_with_sdk() {
             String::from_utf8_lossy(&output.stderr)
         );
         let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
-        assert_eq!(report["files_scanned"], 3);
+        assert_eq!(report["files_scanned"], 4);
         assert_eq!(report["coverage_complete"], true);
         let functions = report["functions"].as_array().unwrap();
-        assert_eq!(functions.len(), 4);
-        // The partial run misses one of three probed lines in Pick and Run,
-        // and one of Outer's two lines; Inner always runs.
+        assert_eq!(functions.len(), 6);
+        // The partial run misses one of three probed lines in Pick, Run and Fetch,
+        // and one of two in Outer and Enumerate. Inner always runs.
         let crap = |complexity: u32, coverage: f64| {
             f64::from(complexity).powi(2) * (1.0 - coverage).powi(3) + f64::from(complexity)
         };
@@ -211,6 +213,8 @@ fn execute_accuracy_fixtures_with_sdk() {
             ("Run", 5, 2.0 / 3.0),
             ("Outer", 2, 0.5),
             ("Inner", 1, 1.0),
+            ("Fetch", 2, 2.0 / 3.0),
+            ("Enumerate", 2, 0.5),
         ] {
             let item = functions.iter().find(|i| i["name"] == name).unwrap();
             assert_eq!(item["complexity"], complexity);

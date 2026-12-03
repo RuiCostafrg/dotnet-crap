@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.0.0
+
+- Add XML and standalone HTML reports. `--failing-only` now applies across
+  report formats and lists callables strictly above the score threshold.
+- **Breaking CLI change:** score violations require `--fail-on-score` to exit
+  1. Scripts and Actions that use the CLI as a score gate must add that flag
+  when upgrading. Required coverage, empty scans when disallowed, and input
+  errors keep their existing exit codes.
+- Includes the path and publication fixes listed under 1.0.1.
+
 ## 1.0.1
 
 - Keep report and baseline publication tied to the coverage and baseline paths
