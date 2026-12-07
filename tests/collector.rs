@@ -693,3 +693,49 @@ fn collect_cli_keeps_reports_with_reports_dir() {
     assert!(output.status.success(), "{output:?}");
     assert!(kept.join("run/coverage.cobertura.xml").is_file());
 }
+
+#[test]
+fn reports_dir_that_names_the_output_is_rejected_before_running_the_command() {
+    let (dir, mut options) = fixture("import pathlib; pathlib.Path('executed').touch()");
+    options.reports_dir = Some(dir.path().join(".").join("native.json"));
+
+    assert_eq!(
+        collect(&options).unwrap_err().kind(),
+        dotnet_crap::ErrorKind::Output
+    );
+    assert!(!dir.path().join("executed").exists());
+}
+
+#[test]
+fn reports_dir_without_a_parent_is_rejected_before_running_the_command() {
+    let (dir, mut options) = fixture("import pathlib; pathlib.Path('executed').touch()");
+    options.reports_dir = Some(dir.path().join("missing/reports"));
+
+    assert_eq!(
+        collect(&options).unwrap_err().kind(),
+        dotnet_crap::ErrorKind::Output
+    );
+    assert!(!dir.path().join("executed").exists());
+}
+
+#[test]
+/// A directory created after validation, here by the test command itself, is
+/// neither replaced nor merged into, and the staged copies are removed.
+fn reports_dir_created_during_collection_is_not_replaced() {
+    let (dir, mut options) = fixture(&format!("{REPORT}pathlib.Path('reports').mkdir()\n"));
+    let kept = dir.path().join("reports");
+    options.reports_dir = Some(kept.clone());
+
+    assert_eq!(
+        collect(&options).unwrap_err().kind(),
+        dotnet_crap::ErrorKind::Output
+    );
+    assert_eq!(fs::read_dir(&kept).unwrap().count(), 0);
+    assert!(!options.output.exists());
+    let leftovers: Vec<_> = fs::read_dir(dir.path())
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .filter(|n| n.to_string_lossy().starts_with(".dotnet-crap-reports-"))
+        .collect();
+    assert!(leftovers.is_empty(), "{leftovers:?}");
+}

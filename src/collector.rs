@@ -155,7 +155,10 @@ pub fn collect(options: &CollectOptions) -> Result<()> {
 /// Reject a reports directory that exists, lacks an existing parent, or
 /// names the coverage output, before any process work.
 fn validate_reports_dir(dir: &Path, output: &Path) -> Result<()> {
-    if dir == output {
+    // Compare absolute paths so `coverage.json` and `./coverage.json` match.
+    if std::path::absolute(dir).kind(ErrorKind::Output)?
+        == std::path::absolute(output).kind(ErrorKind::Output)?
+    {
         fail!(Output, "reports directory cannot be the coverage output");
     }
     if !destination_parent(dir).is_dir() {
@@ -164,12 +167,18 @@ fn validate_reports_dir(dir: &Path, output: &Path) -> Result<()> {
             "reports directory parent must be an existing directory"
         );
     }
-    validate_reports_dir_absent(dir)
+    match fs::symlink_metadata(dir) {
+        Ok(_) => fail!(Output, "reports directory must not already exist"),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(e).kind(ErrorKind::Output),
+    }
 }
 
-/// Copy the validated reports into a staged sibling of `dir`, then rename it
-/// into place. The rename is refused if `dir` appeared meanwhile, so an
-/// existing directory is never merged into or replaced.
+/// Copy the validated reports into a staged sibling of `dir`, then create
+/// `dir` exclusively and move the staged entries into it. Creating the
+/// directory fails if anything exists there, so an existing directory is
+/// never merged into or replaced (a directory rename on Unix would replace an
+/// empty one). On error the stage and any created `dir` are removed.
 fn keep_reports(dir: &Path, results: &Path, reports: &[PathBuf]) -> Result<PathBuf> {
     let stage = tempfile::Builder::new()
         .prefix(".dotnet-crap-reports-")
@@ -183,23 +192,23 @@ fn keep_reports(dir: &Path, results: &Path, reports: &[PathBuf]) -> Result<PathB
         }
         fs::copy(report, &target).kind(ErrorKind::Output)?;
     }
-    validate_reports_dir_absent(dir)?;
-    let staged = stage.keep();
-    if let Err(error) = fs::rename(&staged, dir) {
-        let _ = fs::remove_dir_all(&staged);
-        return Err(error).context(ErrorKind::Output, "publishing coverage reports");
+    if let Err(e) = fs::create_dir(dir) {
+        if e.kind() == std::io::ErrorKind::AlreadyExists {
+            fail!(Output, "reports directory must not already exist");
+        }
+        return Err(e).kind(ErrorKind::Output);
+    }
+    let moved = fs::read_dir(stage.path()).and_then(|mut entries| {
+        entries.try_for_each(|entry| {
+            let entry = entry?;
+            fs::rename(entry.path(), dir.join(entry.file_name()))
+        })
+    });
+    if let Err(e) = moved {
+        let _ = fs::remove_dir_all(dir);
+        return Err(e).context(ErrorKind::Output, "publishing coverage reports");
     }
     Ok(dir.to_owned())
-}
-
-/// Fail when `dir` exists, including as a link or an empty directory, which a
-/// directory rename on Unix would otherwise silently replace.
-fn validate_reports_dir_absent(dir: &Path) -> Result<()> {
-    match fs::symlink_metadata(dir) {
-        Ok(_) => fail!(Output, "reports directory must not already exist"),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(e) => Err(e).kind(ErrorKind::Output),
-    }
 }
 
 /// Write pretty evidence JSON and a trailing newline through a buffer, since
