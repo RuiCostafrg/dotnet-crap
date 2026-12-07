@@ -200,6 +200,9 @@ struct CollectArgs {
     expected_reports: usize,
     #[arg(long, default_value_t = 900)]
     timeout_seconds: u64,
+    /// Also keep the validated Cobertura reports in this new directory
+    #[arg(long, value_name = "DIR")]
+    reports_dir: Option<PathBuf>,
     /// Worker threads for scanning sources [default: available parallelism]
     #[arg(long, value_name = "N", value_parser = parse_jobs)]
     jobs: Option<NonZeroUsize>,
@@ -264,6 +267,7 @@ fn execute() -> Result<bool> {
             respect_ignore_files: resolved.respect_ignore_files,
             include: resolved.include,
             exclude: resolved.exclude,
+            reports_dir: args.reports_dir,
         })?;
         Ok(false)
     } else {

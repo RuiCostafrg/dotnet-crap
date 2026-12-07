@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add `collect --reports-dir DIR` to keep the validated Cobertura reports for
+  other pipeline steps, such as coverage uploads, without running tests twice.
 - Add `--report FORMAT=PATH`, repeatable, to write further report formats from
   the same scan, for example SARIF for code scanning plus HTML and JSON
   artifacts.

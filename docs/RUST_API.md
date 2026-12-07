@@ -306,7 +306,7 @@ Key points for library callers:
   `collector::{CollectOptions, collect}`; see [Coverlet collection](COVERLET.md).
   `CollectOptions::jobs`, `CollectOptions::defines` and
   `CollectOptions::skip_unparsed` have the same meaning as the `ScanOptions`
-  fields.
+  fields. `CollectOptions::reports_dir` also keeps the validated reports.
   `cobertura::parse_reports` imports line evidence without starting a process.
 
 ## Source selection and parsing limits
