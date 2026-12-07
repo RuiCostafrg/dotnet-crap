@@ -56,9 +56,24 @@ class Render(unittest.TestCase):
     def test_baseline_counts_and_outcomes(self):
         data = report([function(9.0, baseline='new')],
                       baseline={'new': 1, 'worse': 0, 'unchanged': 2, 'improved': 0, 'resolved': 3})
-        text, _ = summary.render(data, 1, True)
+        text, violations = summary.render(data, 1, True)
         self.assertIn('Baseline: 1 new, 0 worse, 2 unchanged, 0 improved, 3 resolved.', text)
         self.assertIn('\\(new\\)', text)
+        self.assertEqual(violations, 1)
+
+    def test_baseline_counts_only_new_and_worse_as_violations(self):
+        data = report([function(9.0, 'A', baseline='new'), function(8.0, 'B', baseline='worse'),
+                       function(7.0, 'C', baseline='unchanged'), function(6.0, 'D', baseline='improved')],
+                      baseline={'new': 1, 'worse': 1, 'unchanged': 1, 'improved': 1, 'resolved': 0})
+        text, violations = summary.render(data, 0, False)
+        self.assertEqual(violations, 2)
+        self.assertIn('(4 of 4)', text)
+        self.assertIn('do not fail this step', text)
+        accepted = report([function(7.0, baseline='unchanged')],
+                          baseline={'new': 0, 'worse': 0, 'unchanged': 1, 'improved': 0, 'resolved': 0})
+        text, violations = summary.render(accepted, 0, False)
+        self.assertEqual(violations, 0)
+        self.assertNotIn('do not fail this step', text)
 
     def test_ungated_note_only_with_violations(self):
         text, _ = summary.render(report([function(9.0)]), 0, False)
@@ -107,13 +122,24 @@ class Main(unittest.TestCase):
         self.assertIn('### dotnet-crap: passed', text)
         self.assertEqual(output, 'violations=1\n')
         self.assertEqual(done.stdout.count('::warning'), 1)
-        self.assertNotIn('Évil', done.stdout)
+        self.assertIn('| N\\.C\\.Évil\\|\\`x\\`\\(\\) |', text)
 
     def test_gated_scan_prints_no_warning(self):
         done, _, output = self.run_script(report([function(9.0)]), gated='true', status='1')
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertEqual(done.stdout, '')
         self.assertEqual(output, 'violations=1\n')
+
+    def test_output_is_written_even_when_the_summary_cannot_be(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary)
+            (path / 'r.json').write_text(json.dumps(report([function(9.0)])), encoding='utf-8')
+            done = subprocess.run(
+                [sys.executable, '-I', str(SCRIPT), str(path / 'r.json'), '0', 'true',
+                 str(path / 'missing' / 'summary.md'), str(path / 'output')],
+                capture_output=True, text=True, check=False)
+            self.assertEqual(done.returncode, 4)
+            self.assertEqual((path / 'output').read_text(encoding='utf-8'), 'violations=1\n')
 
     def test_malformed_report_exits_4_without_writing(self):
         done, text, output = self.run_script('{"version": 1}')

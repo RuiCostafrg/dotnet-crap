@@ -331,6 +331,20 @@ fn run(args: Args) -> Result<bool> {
             }
         }
     }
+    // Reject report destinations that publication would refuse anyway before
+    // the scan runs, so an invalid --report cannot fail after --output is
+    // written. Input aliases are checked again when each report is published.
+    for (flag, path) in named.iter().filter(|(flag, _)| *flag != "--write-baseline") {
+        if path
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("cs"))
+        {
+            anyhow::bail!("{flag} cannot overwrite C# source: {}", path.display());
+        }
+        if std::fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink()) {
+            anyhow::bail!("{flag} cannot be a symbolic link: {}", path.display());
+        }
+    }
     let mut result = scan(&ScanOptions {
         root: args.root,
         threshold: resolved.threshold,

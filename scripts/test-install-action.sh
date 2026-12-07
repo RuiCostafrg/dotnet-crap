@@ -379,7 +379,7 @@ grep -qF '### dotnet-crap: passed' "$work/step_summary" || fail "summary heading
 grep -qF 'src/A\|B\.cs:3' "$work/step_summary" || fail "summary location must be escaped"
 grep -qF '&lt;b&gt;' "$work/step_summary" || fail "summary must escape HTML"
 grep -q '<b>' "$work/step_summary" && fail "summary leaked raw HTML"
-grep -qF '::warning title=dotnet-crap::1 callable(s) exceed' "$work/scan.out" || fail "ungated warning missing"
+grep -qF '::warning title=dotnet-crap::1 callable(s) would fail the CRAP gate' "$work/scan.out" || fail "ungated warning missing"
 
 run_scan DOTNET_CRAP_ACTION_VERSION=2.1.0 DOTNET_CRAP_ACTION_SUMMARY=false \
   DOTNET_CRAP_ACTION_ARGS=$'--fail-on-score' FAKE_STATUS=1 FAKE_JSON_FILE="$work/violations.json" \
@@ -392,13 +392,21 @@ grep -qF '::warning' "$work/scan.out" && fail "a gated scan must not warn about 
 run_scan DOTNET_CRAP_ACTION_VERSION=2.0.0 DOTNET_CRAP_ACTION_ARGS=$'src' || fail "2.0.0 scan failed"
 [[ "$(cat "$work/scan_calls")" == $'src\n---' ]] || fail "releases before 2.1.0 must not get --report"
 run_scan DOTNET_CRAP_ACTION_VERSION=3.0.0 DOTNET_CRAP_ACTION_ARGS=$'collect\n--output\nc.json' || fail "collect failed"
-[[ "$(sed -n '1p' "$work/scan_calls")" == collect ]] || fail "collect must stay the first argument"
+[[ "$(cat "$work/scan_calls")" == $'collect\n--output\nc.json\n---' ]] || fail "collect arguments must be unchanged"
 run_scan DOTNET_CRAP_ACTION_SARIF=true DOTNET_CRAP_ACTION_VERSION=2.1.0 FAKE_JSON_FILE="$work/violations.json" \
   || fail "SARIF and summary scan failed"
-[[ "$(sed -n '1p;3p' "$work/scan_calls" | tr '\n' ' ')" == "--format --output " ]] || fail "SARIF options come first"
-grep -q '^sarif-file=' "$work/github_output" && grep -qx 'violations=1' "$work/github_output" \
-  || fail "SARIF and the JSON report must come from one scan"
-run_scan DOTNET_CRAP_ACTION_SUMMARY=maybe && fail "invalid summary input was accepted" || true
+report=$(sed -n 's/^sarif-file=//p' "$work/github_output")
+json_arg=$(sed -n '6p' "$work/scan_calls")
+[[ "$(cat "$work/scan_calls")" == "--format"$'\n'"sarif"$'\n'"--output"$'\n'"$report"$'\n'"--report"$'\n'"$json_arg"$'\n'"---" ]] \
+  || fail "SARIF and the JSON report must come from exactly one scan"
+grep -qx 'violations=1' "$work/github_output" || fail "SARIF scan violations output"
+run_scan DOTNET_CRAP_ACTION_VERSION=2.1.0 DOTNET_CRAP_ACTION_ARGS=$'--\n--fail-on-score' \
+  FAKE_JSON_FILE="$work/violations.json" || fail "scan with a path after -- failed"
+grep -qF '::warning title=dotnet-crap::1 callable(s)' "$work/scan.out" \
+  || fail "a path named --fail-on-score after -- must not count as the flag"
+if run_scan DOTNET_CRAP_ACTION_SUMMARY=maybe; then fail "invalid summary input was accepted"; fi
+[[ "$(cat "$work/github_output")" == "exit-code=2" ]] || fail "invalid summary input must publish exit-code=2"
+grep -qF 'summary must be true or false' "$work/scan.out" || fail "invalid summary input message"
 echo "PASS scan: JSON report, job summary, violations output, ungated warning"
 
 echo "PASS install-action: all offline action tests passed"

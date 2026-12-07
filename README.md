@@ -121,11 +121,12 @@ the pinned release on Ubuntu or macOS, runs the scan, and uploads
       --fail-on-score
 ```
 
-Without `--fail-on-score`, violations are reported but do not fail the step,
-and the Action warns about them. With dotnet-crap 2.1.0 or later, the Action
-also writes a job summary with the highest scores and sets a `violations`
-output. To keep an HTML report as a workflow artifact from the same scan, add
-`--report` and `html=crap.html` as two argument lines.
+Without `--fail-on-score`, violations are reported but do not fail the step.
+With dotnet-crap 2.1.0 or later, the Action warns about such violations, writes
+a job summary with the highest scores and sets a `violations` output. To also
+write an HTML report from the same scan, add `--report` and `html=crap.html` as
+two argument lines. The file is written to the workspace; upload it with
+`actions/upload-artifact` to keep it.
 
 For a pull-request scan limited to changed files, pass
 `--changed-since origin/main` as two argument lines and fetch the merge-base

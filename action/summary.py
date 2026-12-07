@@ -51,6 +51,10 @@ def render(report, status, gated):
     functions = report['functions']
     failing = sorted((f for f in functions if f['crap'] > threshold),
                      key=lambda f: (-f['crap'], f['file'], f['line']))
+    # With a baseline, --fail-on-score fails only on new or worse callables;
+    # unchanged and improved ones are accepted debt.
+    has_baseline = isinstance(report.get('baseline'), dict)
+    gating = [f for f in failing if not has_baseline or f.get('baseline') in ('new', 'worse')]
     if status == 0:
         verdict = 'passed'
     elif status == 1:
@@ -80,10 +84,10 @@ def render(report, status, gated):
             lines.append(f"| {number(f['crap'])} | {f['complexity']} | {coverage_text(f['coverage'])} | "
                          f"{escape(name)}{escape(outcome)} | {escape(f['file'])}:{f['line']} |")
         lines.append('')
-        if not gated:
+        if gating and not gated:
             lines += ['Score violations do not fail this step. Add `--fail-on-score` to the '
                       '`args` input to gate on them.', '']
-    return '\n'.join(lines) + '\n', len(failing)
+    return '\n'.join(lines) + '\n', len(gating)
 
 
 def main(argv):
@@ -91,14 +95,15 @@ def main(argv):
     with open(report_path, encoding='utf-8') as handle:
         report = json.load(handle)
     text, violations = render(report, int(status), gated == 'true')
-    if summary_file:
-        with open(summary_file, 'a', encoding='utf-8') as handle:
-            handle.write(text)
+    # The output is written first, so a failed summary append cannot drop it.
     if output_file:
         with open(output_file, 'a', encoding='utf-8') as handle:
             handle.write(f'violations={violations}\n')
+    if summary_file:
+        with open(summary_file, 'a', encoding='utf-8') as handle:
+            handle.write(text)
     if violations and gated != 'true':
-        print(f'::warning title=dotnet-crap::{violations} callable(s) exceed the CRAP threshold, '
+        print(f'::warning title=dotnet-crap::{violations} callable(s) would fail the CRAP gate, '
               'but the scan ran without --fail-on-score, so this step does not fail on them')
     return 0
 

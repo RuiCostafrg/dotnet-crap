@@ -70,6 +70,10 @@ pub(crate) fn publish(
 /// Whether two output paths name the same file, existing or not. A missing file
 /// is identified by its canonical parent directory and its name.
 pub fn same_destination(a: &Path, b: &Path) -> Result<bool> {
+    // Existing files are compared by identity, which also catches hard links.
+    if a.exists() && b.exists() {
+        return same_file::is_same_file(a, b).kind(ErrorKind::Io);
+    }
     let identify = |path: &Path| -> Result<std::path::PathBuf> {
         if path.exists() {
             return path.canonicalize().kind(ErrorKind::Io);

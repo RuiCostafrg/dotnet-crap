@@ -31,6 +31,8 @@ done <<< "${DOTNET_CRAP_ACTION_ARGS:-}"
 # first argument) run exactly as before.
 gated=false
 for arg in ${args[@]+"${args[@]}"}; do
+  # After `--`, every argument is a path, even one spelled like the flag.
+  if [[ "$arg" == -- ]]; then break; fi
   if [[ "$arg" == --fail-on-score ]]; then gated=true; fi
 done
 extra=()

@@ -222,6 +222,57 @@ fn extra_reports_reject_shared_destinations_and_bad_values() {
         assert_eq!(output.status.code(), Some(2), "{args:?}: {output:?}");
         assert!(!report.exists(), "{args:?}");
     }
+    // Destinations publication would refuse fail before anything is written.
+    let output = dir.path().join("out.json");
+    for bad in ["html=b.cs", "html=B.CS"] {
+        let rejected = run(
+            dir.path(),
+            &[
+                "--format",
+                "json",
+                "--output",
+                output.to_str().unwrap(),
+                "--report",
+                bad,
+            ],
+        );
+        assert_eq!(rejected.status.code(), Some(2), "{rejected:?}");
+        assert!(!output.exists(), "{bad}");
+    }
+    #[cfg(unix)]
+    {
+        let link = dir.path().join("link.html");
+        std::os::unix::fs::symlink(dir.path().join("target.html"), &link).unwrap();
+        let rejected = run(
+            dir.path(),
+            &[
+                "--format",
+                "json",
+                "--output",
+                output.to_str().unwrap(),
+                "--report",
+                &format!("html={}", link.to_str().unwrap()),
+            ],
+        );
+        assert_eq!(rejected.status.code(), Some(2), "{rejected:?}");
+        assert!(!output.exists());
+        // Hard links to one existing file are the same destination.
+        let first = dir.path().join("first.json");
+        let second = dir.path().join("second.json");
+        fs::write(&first, "{}").unwrap();
+        fs::hard_link(&first, &second).unwrap();
+        let rejected = run(
+            dir.path(),
+            &[
+                "--output",
+                first.to_str().unwrap(),
+                "--report",
+                &format!("json={}", second.to_str().unwrap()),
+            ],
+        );
+        assert_eq!(rejected.status.code(), Some(2), "{rejected:?}");
+        assert_eq!(fs::read(&first).unwrap(), b"{}");
+    }
     // --top is accepted when any report is text.
     let text = dir.path().join("r.txt");
     let ok = run(
