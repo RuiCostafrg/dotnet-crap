@@ -11,11 +11,11 @@ new violations.
 
 ## Install
 
-The published 1.0.0 [NuGet tool](https://www.nuget.org/packages/dotnet-crap) runs on .NET 10
+The published 2.0.0 [NuGet tool](https://www.nuget.org/packages/dotnet-crap) runs on .NET 10
 and .NET 11. It supports macOS and Linux on x64 and ARM64, plus Windows x64.
 
 ```sh
-dotnet tool install --global dotnet-crap --version 1.0.0
+dotnet tool install --global dotnet-crap --version 2.0.0
 dotnet-crap --version
 ```
 
@@ -48,9 +48,6 @@ and 4 at 100%. The default threshold is 10. Scores strictly above it are violati
 Starting in 2.0.0, choose `--format text`, `json`, `xml`, `html`, or
 `sarif`. Use `--output PATH` to save a report and `--failing-only` to list
 only callables that exceed the threshold. HTML reports are self-contained.
-To try these options before a 2.0.0 package is available, run
-`cargo install --path . --locked` from this checkout and check that
-`dotnet-crap --version` reports 2.0.0.
 
 ```sh
 dotnet-crap --root . --threshold 10 --failing-only --format html --output crap-report.html src
@@ -107,9 +104,9 @@ the pinned release on Ubuntu or macOS, runs the scan, and uploads
 `security-events: write` on the workflow job for this example.
 
 ```yaml
-- uses: RuiCostafrg/dotnet-crap@6587201921b9c6c048abbd13940cace841ec68a3 # v1.0.0
+- uses: RuiCostafrg/dotnet-crap@04655e319e7876c2dab8c3676cdfe0a0d11d26c0 # v2.0.0
   with:
-    version: '1.0.0'
+    version: '2.0.0'
     scan: true
     sarif: true
     upload-sarif: true
@@ -119,6 +116,7 @@ the pinned release on Ubuntu or macOS, runs the scan, and uploads
       --coverage
       coverage.json
       --require-coverage
+      --fail-on-score
 ```
 
 For a pull-request scan limited to changed files, pass
