@@ -72,9 +72,10 @@ outputs:
     value: ${{ steps.scan.outputs.sarif-file }}
   violations:
     description: >-
-      Number of reported callables that fail the score gate (above the
-      threshold, and new or worse when a baseline is used), when scan is true
-      and the release is 2.1.0 or later.
+      Number of reported callables that would fail the score gate with
+      --fail-on-score (above the threshold, and new or worse when a baseline
+      is used), whether or not that flag is passed. Set when scan is true and
+      the release is 2.1.0 or later.
     value: ${{ steps.scan.outputs.violations }}
 runs:
   using: composite

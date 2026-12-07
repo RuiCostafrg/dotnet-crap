@@ -222,7 +222,8 @@ fn extra_reports_reject_shared_destinations_and_bad_values() {
         assert_eq!(output.status.code(), Some(2), "{args:?}: {output:?}");
         assert!(!report.exists(), "{args:?}");
     }
-    // Destinations publication would refuse fail before anything is written.
+    // Destinations that publication rejects are refused before the scan, so
+    // nothing is written.
     let output = dir.path().join("out.json");
     for bad in ["html=b.cs", "html=B.CS"] {
         let rejected = run(
