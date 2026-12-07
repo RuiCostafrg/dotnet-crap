@@ -87,9 +87,10 @@ are checked before the command runs. Each report keeps its path relative to the
 results directory, for example `DIR/<guid>/coverage.cobertura.xml`. Only the
 counted reports are copied; other files the command wrote are not. Native
 evidence is parsed from these copies, so the kept files are exactly the
-imported bytes. The copies are staged beside `DIR`, then `DIR` is created (failing if anything
-exists there) and filled just before the native
-coverage is published, so a failed collection leaves neither artifact.
+imported bytes. The copies are staged beside `DIR`, then `DIR` is created
+(failing if anything exists there) and filled just before the native coverage
+is published. A failed collection removes `DIR` and leaves neither artifact,
+unless removing `DIR` itself fails; the error then says the directory was kept.
 
 ```sh
 dotnet-crap collect --root . --path src --output coverage.json \
