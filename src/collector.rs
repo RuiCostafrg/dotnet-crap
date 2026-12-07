@@ -218,7 +218,8 @@ fn stage_reports(
 /// Create `dir` exclusively and move the staged entries into it. Creating the
 /// directory fails if anything exists there, so an existing directory is
 /// never merged into or replaced (a directory rename on Unix would replace an
-/// empty one). If a move fails, the created `dir` is removed.
+/// empty one). If a move fails, the created `dir` is removed; if that
+/// removal also fails, `dir` is kept and the error says so.
 fn publish_reports(stage: &tempfile::TempDir, dir: &Path) -> Result<()> {
     if let Err(e) = fs::create_dir(dir) {
         if e.kind() == std::io::ErrorKind::AlreadyExists {
