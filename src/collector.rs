@@ -233,8 +233,14 @@ fn publish_reports(stage: &tempfile::TempDir, dir: &Path) -> Result<()> {
         })
     });
     if let Err(e) = moved {
-        let _ = fs::remove_dir_all(dir);
-        return Err(e).context(ErrorKind::Output, "publishing coverage reports");
+        let cleanup = fs::remove_dir_all(dir).err();
+        return Err(e).with_context(ErrorKind::Output, || match cleanup {
+            None => "publishing coverage reports".to_owned(),
+            Some(c) => format!(
+                "publishing coverage reports (the partial reports directory was kept: \
+                 removing it failed: {c})"
+            ),
+        });
     }
     Ok(())
 }

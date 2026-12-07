@@ -91,6 +91,8 @@ imported bytes. The copies are staged beside `DIR`, then `DIR` is created
 (failing if anything exists there) and filled just before the native coverage
 is published. A failed collection removes `DIR` and leaves neither artifact,
 unless removing `DIR` itself fails; the error then says the directory was kept.
+`DIR` is created with the process's default permissions (umask) so later
+pipeline steps can read it, and the copies keep the reports' permissions.
 
 ```sh
 dotnet-crap collect --root . --path src --output coverage.json \
