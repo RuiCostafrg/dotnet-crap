@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## [2.1.0](https://github.com/RuiCostafrg/dotnet-crap/releases/tag/v2.1.0)
 
 - Add `collect --reports-dir DIR` to keep the validated Cobertura reports for
   other pipeline steps, such as coverage uploads, without running tests twice.
