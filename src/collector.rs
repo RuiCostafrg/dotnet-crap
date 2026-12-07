@@ -54,6 +54,11 @@ pub struct CollectOptions {
     pub include: Vec<String>,
     /// Exclude globs, as `ScanOptions::exclude`.
     pub exclude: Vec<String>,
+    /// New directory that also receives the validated raw Cobertura reports,
+    /// keeping their paths relative to the private results directory, so other
+    /// tools can reuse them without running the tests again. Existing paths
+    /// are rejected, and it is created only when collection succeeds.
+    pub reports_dir: Option<PathBuf>,
 }
 
 /// Snapshot selected bytes, run trusted tests in the canonical source root, then
@@ -62,6 +67,9 @@ pub struct CollectOptions {
 pub fn collect(options: &CollectOptions) -> Result<()> {
     validate_options(options)?;
     validate_destination(&options.output)?;
+    if let Some(dir) = &options.reports_dir {
+        validate_reports_dir(dir, &options.output)?;
+    }
     let selection = ScanOptions {
         root: options.root.clone(),
         paths: options.paths.clone(),
@@ -130,10 +138,68 @@ pub fn collect(options: &CollectOptions) -> Result<()> {
     crate::evidence::check_snapshot(stage.path(), &bindings)?;
     snapshot.verify_sources()?;
     validate_destination(&options.output)?;
-    stage
-        .persist_noclobber(&options.output)
-        .context(ErrorKind::Output, "publishing native coverage")?;
+    let kept = match &options.reports_dir {
+        Some(dir) => Some(keep_reports(dir, results.path(), &reports)?),
+        None => None,
+    };
+    if let Err(error) = stage.persist_noclobber(&options.output) {
+        if let Some(dir) = kept {
+            // Best effort: the publication error below is the one to report.
+            let _ = fs::remove_dir_all(dir);
+        }
+        return Err(error.error).context(ErrorKind::Output, "publishing native coverage");
+    }
     Ok(())
+}
+
+/// Reject a reports directory that exists, lacks an existing parent, or
+/// names the coverage output, before any process work.
+fn validate_reports_dir(dir: &Path, output: &Path) -> Result<()> {
+    if dir == output {
+        fail!(Output, "reports directory cannot be the coverage output");
+    }
+    if !destination_parent(dir).is_dir() {
+        fail!(
+            Output,
+            "reports directory parent must be an existing directory"
+        );
+    }
+    validate_reports_dir_absent(dir)
+}
+
+/// Copy the validated reports into a staged sibling of `dir`, then rename it
+/// into place. The rename is refused if `dir` appeared meanwhile, so an
+/// existing directory is never merged into or replaced.
+fn keep_reports(dir: &Path, results: &Path, reports: &[PathBuf]) -> Result<PathBuf> {
+    let stage = tempfile::Builder::new()
+        .prefix(".dotnet-crap-reports-")
+        .tempdir_in(destination_parent(dir))
+        .kind(ErrorKind::Output)?;
+    for report in reports {
+        let relative = report.strip_prefix(results).kind(ErrorKind::Output)?;
+        let target = stage.path().join(relative);
+        if let Some(parent) = target.parent() {
+            fs::create_dir_all(parent).kind(ErrorKind::Output)?;
+        }
+        fs::copy(report, &target).kind(ErrorKind::Output)?;
+    }
+    validate_reports_dir_absent(dir)?;
+    let staged = stage.keep();
+    if let Err(error) = fs::rename(&staged, dir) {
+        let _ = fs::remove_dir_all(&staged);
+        return Err(error).context(ErrorKind::Output, "publishing coverage reports");
+    }
+    Ok(dir.to_owned())
+}
+
+/// Fail when `dir` exists, including as a link or an empty directory, which a
+/// directory rename on Unix would otherwise silently replace.
+fn validate_reports_dir_absent(dir: &Path) -> Result<()> {
+    match fs::symlink_metadata(dir) {
+        Ok(_) => fail!(Output, "reports directory must not already exist"),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(e).kind(ErrorKind::Output),
+    }
 }
 
 /// Write pretty evidence JSON and a trailing newline through a buffer, since
@@ -356,6 +422,7 @@ mod deadline_tests {
             respect_ignore_files: true,
             include: Vec::new(),
             exclude: Vec::new(),
+            reports_dir: None,
         }
     }
 
@@ -672,6 +739,7 @@ p=pathlib.Path(sys.argv[1])/'run'; p.mkdir()
             respect_ignore_files: true,
             include: Vec::new(),
             exclude: Vec::new(),
+            reports_dir: None,
         };
         crate::work::take();
         collect(&options).unwrap();

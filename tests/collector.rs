@@ -29,6 +29,7 @@ fn fixture(script: &str) -> (tempfile::TempDir, CollectOptions) {
             .into_iter()
             .map(OsString::from)
             .collect(),
+        reports_dir: None,
     };
     (dir, options)
 }
@@ -513,6 +514,7 @@ p=pathlib.Path(sys.argv[1]); assert p.is_dir() and not list(p.iterdir())
         respect_ignore_files: true,
         include: Vec::new(),
         exclude: Vec::new(),
+        reports_dir: None,
     };
     let error = collect(&options).unwrap_err();
     assert_eq!(error.kind(), dotnet_crap::ErrorKind::Syntax);
@@ -605,4 +607,89 @@ fn collect_honors_exclude_and_ignore_files() {
         collect(&options).unwrap_err().kind(),
         dotnet_crap::ErrorKind::Syntax
     );
+}
+
+#[test]
+/// The kept reports are the exact validated bytes at their original relative paths.
+fn reports_dir_keeps_the_validated_reports_for_other_tools() {
+    let (dir, mut options) = fixture(&format!(
+        "{REPORT}pathlib.Path(sys.argv[1], 'run', 'notes.txt').write_text('x')\n"
+    ));
+    let kept = dir.path().join("reports");
+    options.reports_dir = Some(kept.clone());
+    collect(&options).unwrap();
+    assert!(options.output.is_file());
+    let report = fs::read_to_string(kept.join("run/coverage.cobertura.xml")).unwrap();
+    assert!(
+        report.contains(r#"<line number="3" hits="1"/>"#),
+        "{report}"
+    );
+    let mut names: Vec<_> = walkdir::WalkDir::new(&kept)
+        .into_iter()
+        .map(|e| e.unwrap().path().strip_prefix(&kept).unwrap().to_owned())
+        .filter(|p| !p.as_os_str().is_empty())
+        .collect();
+    names.sort();
+    assert_eq!(
+        names,
+        [
+            std::path::PathBuf::from("run"),
+            "run/coverage.cobertura.xml".into()
+        ]
+    );
+}
+
+#[test]
+fn existing_reports_dir_is_rejected_before_running_the_command() {
+    let (dir, mut options) = fixture("import pathlib; pathlib.Path('executed').touch()");
+    let kept = dir.path().join("reports");
+    fs::create_dir(&kept).unwrap();
+    options.reports_dir = Some(kept.clone());
+
+    assert_eq!(
+        collect(&options).unwrap_err().kind(),
+        dotnet_crap::ErrorKind::Output
+    );
+    assert!(!dir.path().join("executed").exists());
+    assert_eq!(fs::read_dir(&kept).unwrap().count(), 0);
+}
+
+#[test]
+fn failed_collection_keeps_no_reports() {
+    let (dir, mut options) = fixture(REPORT);
+    options.expected_reports = 2;
+    let kept = dir.path().join("reports");
+    options.reports_dir = Some(kept.clone());
+
+    assert_eq!(
+        collect(&options).unwrap_err().kind(),
+        dotnet_crap::ErrorKind::Collection
+    );
+    assert!(!kept.exists());
+    assert!(!options.output.exists());
+    let leftovers: Vec<_> = fs::read_dir(dir.path())
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .filter(|n| n.to_string_lossy().starts_with(".dotnet-crap-reports-"))
+        .collect();
+    assert!(leftovers.is_empty(), "{leftovers:?}");
+}
+
+#[test]
+fn collect_cli_keeps_reports_with_reports_dir() {
+    let (dir, options) = fixture(REPORT);
+    let kept = dir.path().join("reports");
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_dotnet-crap"))
+        .args(["collect", "--root"])
+        .arg(&options.root)
+        .arg("--output")
+        .arg(&options.output)
+        .arg("--reports-dir")
+        .arg(&kept)
+        .arg("--")
+        .args(&options.command)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    assert!(kept.join("run/coverage.cobertura.xml").is_file());
 }

@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Add `collect --reports-dir DIR` to keep the validated Cobertura reports for
+  other pipeline steps, such as coverage uploads, without running tests twice.
+
 ## [2.0.0](https://github.com/RuiCostafrg/dotnet-crap/releases/tag/v2.0.0)
 
 - Add XML and standalone HTML reports. `--failing-only` now applies across

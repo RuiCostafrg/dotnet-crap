@@ -76,6 +76,8 @@ dotnet-crap collect --root . --path src --output coverage.json --expected-report
 dotnet-crap --root . --coverage coverage.json --require-coverage src
 ```
 
+Add `--reports-dir DIR` to keep the Cobertura reports for other tools, such as
+a coverage upload, so the pipeline runs the tests only once.
 Only run `collect` with test commands and code you trust. See
 [coverage collection](docs/COVERLET.md) for Microsoft Testing Platform,
 `dotnet-coverage`, report discovery, and path mapping.

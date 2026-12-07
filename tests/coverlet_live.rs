@@ -136,6 +136,7 @@ fn collect_alpha(prepare: fn(&Path), command: &[&str]) -> (tempfile::TempDir, Pa
         output: native.clone(),
         expected_reports: 1,
         command: command.iter().map(Into::into).collect(),
+        reports_dir: None,
     };
     collect(&options).unwrap_or_else(|error| panic!("collect failed: {error:#}"));
     let evidence: serde_json::Value = serde_json::from_slice(&fs::read(&native).unwrap()).unwrap();
@@ -444,6 +445,7 @@ fn pinned_coverlet_collector_emits_fresh_multproject_cobertura() {
         .into_iter()
         .map(Into::into)
         .collect(),
+        reports_dir: None,
     };
     collect(&options).unwrap();
     let report = scan(&ScanOptions {

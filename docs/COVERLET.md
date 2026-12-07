@@ -77,6 +77,26 @@ name ends with `.xml` and contains `.cobertura.`. That covers
 `x.cobertura.xml.bak` are not reports. The count must equal `--expected-reports`
 (`expected N fresh *.cobertura.xml reports, found M`).
 
+### Reuse the reports
+
+Add `--reports-dir DIR` to also keep the validated Cobertura reports after a
+successful collection. Other pipeline steps, such as a coverage service upload
+or ReportGenerator, can then read the same files without running the tests
+again. `DIR` must not exist and its parent must be an existing directory; both
+are checked before the command runs. Each report keeps its path relative to the
+results directory, for example `DIR/<guid>/coverage.cobertura.xml`. Only the
+counted reports are copied; other files the command wrote are not. The
+directory is staged beside `DIR` and renamed into place just before the native
+coverage is published, so a failed collection leaves neither artifact.
+
+```sh
+dotnet-crap collect --root . --path src --output coverage.json \
+  --reports-dir coverage-reports --expected-reports 1 \
+  -- dotnet test tests/Tests.csproj --collect 'XPlat Code Coverage' \
+     --results-directory '{results}' -- \
+     DataCollectionRunSettings.DataCollectors.DataCollector.Configuration.Format=cobertura
+```
+
 ### Microsoft Testing Platform
 
 `dotnet test` launches MTP test applications only when the repository opts in. On
@@ -152,7 +172,8 @@ repeat the first. As a consequence, a source edited after the post-command
 verification, while still readable, is reported as a changed source
 (`SourceChanged`) rather than a syntax or stale-coverage error. Deleted or
 unreadable sources retain their I/O errors. Temporary evidence and the private
-results directory are removed on success or error. Failed tests, missing reports,
+results directory are removed on success or error; only an explicit
+`--reports-dir` keeps copies of the reports. Failed tests, missing reports,
 invalid XML, invalid paths, changed or deleted sources, and publication errors
 leave no new native artifact from the adapter.
 

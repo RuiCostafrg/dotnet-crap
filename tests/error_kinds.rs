@@ -47,6 +47,7 @@ fn collect_options(
         respect_ignore_files: true,
         include: Vec::new(),
         exclude: Vec::new(),
+        reports_dir: None,
     }
 }
 
