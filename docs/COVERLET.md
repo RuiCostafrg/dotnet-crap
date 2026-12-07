@@ -85,8 +85,9 @@ or ReportGenerator, can then read the same files without running the tests
 again. `DIR` must not exist and its parent must be an existing directory; both
 are checked before the command runs. Each report keeps its path relative to the
 results directory, for example `DIR/<guid>/coverage.cobertura.xml`. Only the
-counted reports are copied; other files the command wrote are not. The
-copies are staged beside `DIR`, then `DIR` is created (failing if anything
+counted reports are copied; other files the command wrote are not. Native
+evidence is parsed from these copies, so the kept files are exactly the
+imported bytes. The copies are staged beside `DIR`, then `DIR` is created (failing if anything
 exists there) and filled just before the native
 coverage is published, so a failed collection leaves neither artifact.
 

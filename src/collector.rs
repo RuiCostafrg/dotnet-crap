@@ -125,7 +125,18 @@ pub fn collect(options: &CollectOptions) -> Result<()> {
         fail!(Collection, "trusted test command failed: {status}");
     }
     snapshot.verify_sources()?;
-    let reports = find_reports(results.path(), options.expected_reports)?;
+    let mut reports = find_reports(results.path(), options.expected_reports)?;
+    // Copy kept reports first and parse the copies, so the kept files are the
+    // exact bytes behind the evidence and are copied before the final source
+    // verification.
+    let kept = match &options.reports_dir {
+        Some(dir) => {
+            let (stage, staged) = stage_reports(dir, results.path(), &reports)?;
+            reports = staged;
+            Some((stage, dir))
+        }
+        None => None,
+    };
     let lines = crate::cobertura::parse_reports_counted(snapshot.root(), &sources, &reports)?;
     let evidence = build_evidence(lines, &hashes);
     let parent = destination_parent(&options.output);
@@ -138,16 +149,22 @@ pub fn collect(options: &CollectOptions) -> Result<()> {
     crate::evidence::check_snapshot(stage.path(), &bindings)?;
     snapshot.verify_sources()?;
     validate_destination(&options.output)?;
-    let kept = match &options.reports_dir {
-        Some(dir) => Some(keep_reports(dir, results.path(), &reports)?),
+    let kept = match kept {
+        Some((reports_stage, dir)) => {
+            publish_reports(&reports_stage, dir)?;
+            Some(dir)
+        }
         None => None,
     };
     if let Err(error) = stage.persist_noclobber(&options.output) {
-        if let Some(dir) = kept {
-            // Best effort: the publication error below is the one to report.
-            let _ = fs::remove_dir_all(dir);
-        }
-        return Err(error.error).context(ErrorKind::Output, "publishing native coverage");
+        let cleanup = kept.map(fs::remove_dir_all).transpose().err();
+        return Err(error.error).with_context(ErrorKind::Output, || match cleanup {
+            None => "publishing native coverage".to_owned(),
+            Some(e) => format!(
+                "publishing native coverage (the reports directory was kept: \
+                 removing it failed: {e})"
+            ),
+        });
     }
     Ok(())
 }
@@ -174,16 +191,18 @@ fn validate_reports_dir(dir: &Path, output: &Path) -> Result<()> {
     }
 }
 
-/// Copy the validated reports into a staged sibling of `dir`, then create
-/// `dir` exclusively and move the staged entries into it. Creating the
-/// directory fails if anything exists there, so an existing directory is
-/// never merged into or replaced (a directory rename on Unix would replace an
-/// empty one). On error the stage and any created `dir` are removed.
-fn keep_reports(dir: &Path, results: &Path, reports: &[PathBuf]) -> Result<PathBuf> {
+/// Copy the validated reports into a fresh directory beside `dir`, keeping
+/// their paths relative to `results`, and return it with the copies' paths.
+fn stage_reports(
+    dir: &Path,
+    results: &Path,
+    reports: &[PathBuf],
+) -> Result<(tempfile::TempDir, Vec<PathBuf>)> {
     let stage = tempfile::Builder::new()
         .prefix(".dotnet-crap-reports-")
         .tempdir_in(destination_parent(dir))
         .kind(ErrorKind::Output)?;
+    let mut staged = Vec::with_capacity(reports.len());
     for report in reports {
         let relative = report.strip_prefix(results).kind(ErrorKind::Output)?;
         let target = stage.path().join(relative);
@@ -191,7 +210,16 @@ fn keep_reports(dir: &Path, results: &Path, reports: &[PathBuf]) -> Result<PathB
             fs::create_dir_all(parent).kind(ErrorKind::Output)?;
         }
         fs::copy(report, &target).kind(ErrorKind::Output)?;
+        staged.push(target);
     }
+    Ok((stage, staged))
+}
+
+/// Create `dir` exclusively and move the staged entries into it. Creating the
+/// directory fails if anything exists there, so an existing directory is
+/// never merged into or replaced (a directory rename on Unix would replace an
+/// empty one). If a move fails, the created `dir` is removed.
+fn publish_reports(stage: &tempfile::TempDir, dir: &Path) -> Result<()> {
     if let Err(e) = fs::create_dir(dir) {
         if e.kind() == std::io::ErrorKind::AlreadyExists {
             fail!(Output, "reports directory must not already exist");
@@ -208,7 +236,7 @@ fn keep_reports(dir: &Path, results: &Path, reports: &[PathBuf]) -> Result<PathB
         let _ = fs::remove_dir_all(dir);
         return Err(e).context(ErrorKind::Output, "publishing coverage reports");
     }
-    Ok(dir.to_owned())
+    Ok(())
 }
 
 /// Write pretty evidence JSON and a trailing newline through a buffer, since

@@ -620,10 +620,8 @@ fn reports_dir_keeps_the_validated_reports_for_other_tools() {
     collect(&options).unwrap();
     assert!(options.output.is_file());
     let report = fs::read_to_string(kept.join("run/coverage.cobertura.xml")).unwrap();
-    assert!(
-        report.contains(r#"<line number="3" hits="1"/>"#),
-        "{report}"
-    );
+    let written = REPORT.split("write_text('").nth(1).unwrap();
+    assert_eq!(report, written[..written.find("')").unwrap()]);
     let mut names: Vec<_> = walkdir::WalkDir::new(&kept)
         .into_iter()
         .map(|e| e.unwrap().path().strip_prefix(&kept).unwrap().to_owned())
@@ -691,7 +689,8 @@ fn collect_cli_keeps_reports_with_reports_dir() {
         .output()
         .unwrap();
     assert!(output.status.success(), "{output:?}");
-    assert!(kept.join("run/coverage.cobertura.xml").is_file());
+    let report = fs::read_to_string(kept.join("run/coverage.cobertura.xml")).unwrap();
+    assert!(report.starts_with("<coverage>") && report.ends_with("</coverage>"));
 }
 
 #[test]
