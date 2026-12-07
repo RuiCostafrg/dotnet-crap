@@ -15,12 +15,34 @@ fail() {
 executable=${DOTNET_CRAP_ACTION_EXECUTABLE:?executable is not set}
 sarif=${DOTNET_CRAP_ACTION_SARIF:-false}
 [[ "$sarif" == true || "$sarif" == false ]] || fail "sarif must be true or false"
+summary=${DOTNET_CRAP_ACTION_SUMMARY:-true}
+[[ "$summary" == true || "$summary" == false ]] || fail "summary must be true or false"
+version=${DOTNET_CRAP_ACTION_VERSION:-}
 
 args=()
 while IFS= read -r line || [[ -n "$line" ]]; do
   line=${line%$'\r'}
   if [[ -n "${line//[[:space:]]/}" ]]; then args+=("$line"); fi
 done <<< "${DOTNET_CRAP_ACTION_ARGS:-}"
+
+# Releases from 2.1.0 write extra reports with --report, so the same scan also
+# writes a JSON report for the job summary, the violations output and the
+# ungated-violations warning. Older releases and `collect` (which must stay the
+# first argument) run exactly as before.
+gated=false
+for arg in ${args[@]+"${args[@]}"}; do
+  # After `--`, every argument is a path, even one spelled like the flag.
+  if [[ "$arg" == -- ]]; then break; fi
+  if [[ "$arg" == --fail-on-score ]]; then gated=true; fi
+done
+extra=()
+json=
+if [[ "$version" =~ ^v?([0-9]+)\.([0-9]+)\. ]] \
+  && (( BASH_REMATCH[1] > 2 || (BASH_REMATCH[1] == 2 && BASH_REMATCH[2] >= 1) )) \
+  && [[ "${args[0]:-}" != collect ]]; then
+  json=$(mktemp -d "${RUNNER_TEMP:?RUNNER_TEMP is not set}/dotnet-crap-json.XXXXXX")/report.json
+  extra=(--report "json=$json")
+fi
 
 # With SARIF, one scan produces the report, so the uploaded report and the
 # gate result always come from the same inputs. Options that would change or
@@ -48,10 +70,10 @@ echo "::stop-commands::$token"
 warning=
 set +e
 if [[ "$sarif" == false ]]; then
-  "$executable" ${args[@]+"${args[@]}"}
+  "$executable" ${extra[@]+"${extra[@]}"} ${args[@]+"${args[@]}"}
   status=$?
 else
-  "$executable" --format sarif --output "$report" ${args[@]+"${args[@]}"}
+  "$executable" --format sarif --output "$report" ${extra[@]+"${extra[@]}"} ${args[@]+"${args[@]}"}
   status=$?
   if [[ ! -f "$report" ]]; then
     :
@@ -74,6 +96,17 @@ if [[ -n "$warning" ]]; then echo "::warning title=dotnet-crap scan::$warning"; 
 # 0 = pass, 1 = gate failure, anything else = invalid setup or input.
 if (( status > 1 )); then status=2; fi
 echo "exit-code=$status" >> "$GITHUB_OUTPUT"
+if [[ -n "$json" && -f "$json" ]]; then
+  if command -v python3 >/dev/null 2>&1; then
+    summary_file=
+    if [[ "$summary" == true ]]; then summary_file=${GITHUB_STEP_SUMMARY:-}; fi
+    helper="$(dirname "${BASH_SOURCE[0]}")/summary.py"
+    python3 -I -X utf8 "$helper" "$json" "$status" "$gated" "$summary_file" "$GITHUB_OUTPUT" \
+      || echo "::warning title=dotnet-crap scan::could not summarize the JSON report"
+  else
+    echo "::warning title=dotnet-crap scan::python3 is not available; no job summary was written"
+  fi
+fi
 if [[ "$sarif" == true && -f "$report" ]]; then
   echo "sarif-file=$report" >> "$GITHUB_OUTPUT"
 fi

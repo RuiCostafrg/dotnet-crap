@@ -51,6 +51,10 @@ struct Args {
     format: String,
     #[arg(long)]
     output: Option<PathBuf>,
+    /// Also write a report in FORMAT (text, json, xml, html or sarif) to PATH,
+    /// from the same scan (repeatable), e.g. `--report html=crap.html`
+    #[arg(long = "report", value_name = "FORMAT=PATH", value_parser = parse_report)]
+    reports: Vec<(ReportFormat, PathBuf)>,
     /// Text report order: `location` (scan order) or `crap` (highest first)
     /// [default: location, or crap with --top]
     #[arg(long, value_parser = ["location", "crap"])]
@@ -121,6 +125,32 @@ struct Args {
     #[command(flatten)]
     selection: SelectionArgs,
     paths: Vec<PathBuf>,
+}
+
+/// Parse a report format name.
+fn parse_format(name: &str) -> Option<ReportFormat> {
+    Some(match name {
+        "text" => ReportFormat::Text,
+        "json" => ReportFormat::Json,
+        "xml" => ReportFormat::Xml,
+        "html" => ReportFormat::Html,
+        "sarif" => ReportFormat::Sarif,
+        _ => return None,
+    })
+}
+
+/// Parse `FORMAT=PATH` for `--report`.
+fn parse_report(value: &str) -> std::result::Result<(ReportFormat, PathBuf), String> {
+    let (name, path) = value
+        .split_once('=')
+        .ok_or_else(|| format!("`{value}` is not FORMAT=PATH"))?;
+    let format = parse_format(name).ok_or_else(|| {
+        format!("`{name}` is not a report format; use text, json, xml, html or sarif")
+    })?;
+    if path.is_empty() {
+        return Err(format!("`{value}` has an empty PATH"));
+    }
+    Ok((format, PathBuf::from(path)))
 }
 
 /// Parse a worker count, rejecting zero and non-numbers with one clear message.
@@ -275,8 +305,11 @@ fn run(args: Args) -> Result<bool> {
         resolved.baseline
     };
     let view = text_view(args.sort.as_deref(), args.top, args.failing_only);
-    if args.format != "text" && (args.sort.is_some() || args.top.is_some()) {
-        anyhow::bail!("--sort and --top apply only to --format text");
+    let format = parse_format(&args.format).unwrap_or(ReportFormat::Text);
+    let any_text =
+        format == ReportFormat::Text || args.reports.iter().any(|(f, _)| *f == ReportFormat::Text);
+    if !any_text && (args.sort.is_some() || args.top.is_some()) {
+        anyhow::bail!("--sort and --top apply only to text reports");
     }
     if args.changed_since.is_some() && args.write_baseline.is_some() {
         anyhow::bail!("--write-baseline records the whole selection; it cannot be combined with --changed-since");
@@ -284,6 +317,36 @@ fn run(args: Args) -> Result<bool> {
     if let (Some(output), Some(written)) = (&args.output, &args.write_baseline) {
         if dotnet_crap::output::same_destination(output, written)? {
             anyhow::bail!("--output and --write-baseline name the same file");
+        }
+    }
+    let named = args
+        .output
+        .iter()
+        .map(|p| ("--output", p))
+        .chain(args.reports.iter().map(|(_, p)| ("--report", p)))
+        .chain(args.write_baseline.iter().map(|p| ("--write-baseline", p)))
+        .collect::<Vec<_>>();
+    for (i, (a_flag, a)) in named.iter().enumerate() {
+        for (b_flag, b) in &named[i + 1..] {
+            if (*a_flag, *b_flag) != ("--output", "--write-baseline")
+                && dotnet_crap::output::same_destination(a, b)?
+            {
+                anyhow::bail!("{a_flag} and {b_flag} name the same file: {}", b.display());
+            }
+        }
+    }
+    // Reject report destinations that publication would refuse anyway before
+    // the scan runs, so an invalid --report cannot fail after --output is
+    // written. Input aliases are checked again when each report is published.
+    for (flag, path) in named.iter().filter(|(flag, _)| *flag != "--write-baseline") {
+        if path
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("cs"))
+        {
+            anyhow::bail!("{flag} cannot overwrite C# source: {}", path.display());
+        }
+        if std::fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink()) {
+            anyhow::bail!("{flag} cannot be a symbolic link: {}", path.display());
         }
     }
     let mut result = scan(&ScanOptions {
@@ -307,23 +370,27 @@ fn run(args: Args) -> Result<bool> {
     if args.write_baseline.is_some() {
         result.accept_scores();
     }
-    let format = match args.format.as_str() {
-        "json" => ReportFormat::Json,
-        "xml" => ReportFormat::Xml,
-        "html" => ReportFormat::Html,
-        "sarif" => ReportFormat::Sarif,
-        _ => ReportFormat::Text,
+    let render = |format: ReportFormat| -> Result<String> {
+        Ok(if format == ReportFormat::Text {
+            result.render_text(&view)
+        } else {
+            result.render_filtered(format, args.failing_only)?
+        })
     };
-    let output = if format == ReportFormat::Text {
-        result.render_text(&view)
-    } else {
-        result.render_filtered(format, args.failing_only)?
-    };
+    let output = render(format)?;
+    let extra = args
+        .reports
+        .iter()
+        .map(|(format, path)| Ok((render(*format)?, path)))
+        .collect::<Result<Vec<_>>>()?;
     result.verify_sources()?;
     if let Some(path) = args.output {
         dotnet_crap::output::write_report(&result, &output, &path)?;
     } else {
         std::io::stdout().lock().write_all(output.as_bytes())?;
+    }
+    for (rendered, path) in extra {
+        dotnet_crap::output::write_report(&result, &rendered, path)?;
     }
     if let Some(path) = args.write_baseline {
         let entries = result.write_baseline(&path, args.overwrite_baseline)?;

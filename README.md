@@ -47,11 +47,14 @@ and 4 at 100%. The default threshold is 10. Scores strictly above it are violati
 
 Starting in 2.0.0, choose `--format text`, `json`, `xml`, `html`, or
 `sarif`. Use `--output PATH` to save a report and `--failing-only` to list
-only callables that exceed the threshold. HTML reports are self-contained.
+only callables that exceed the threshold. HTML reports are self-contained. From 2.1.0, add
+`--report FORMAT=PATH`, repeatably, to write more formats from the same scan.
 
 ```sh
 dotnet-crap --root . --threshold 10 --failing-only --format html --output crap-report.html src
 dotnet-crap --root . --threshold 10 --fail-on-score --format json src
+# 2.1.0 or later:
+dotnet-crap --root . --format sarif --output crap.sarif --report html=crap.html --report json=crap.json src
 ```
 
 Score violations affect the exit code only with `--fail-on-score`. Reports
@@ -120,6 +123,13 @@ the pinned release on Ubuntu or macOS, runs the scan, and uploads
       --require-coverage
       --fail-on-score
 ```
+
+Without `--fail-on-score`, violations are reported but do not fail the step.
+With dotnet-crap 2.1.0 or later, the Action warns about such violations, writes
+a job summary with the highest scores and sets a `violations` output. To also
+write an HTML report from the same scan (2.1.0 or later), add `--report` and `html=crap.html` as
+two argument lines. The file is written to the workspace; upload it with
+`actions/upload-artifact` to keep it.
 
 For a pull-request scan limited to changed files, pass
 `--changed-since origin/main` as two argument lines and fetch the merge-base
