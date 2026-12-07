@@ -31,4 +31,4 @@ inherits = "release"
 lto = "thin"
 
 [dev-dependencies]
-jsonschema = { version = "0.63", default-features = false }
+jsonschema = { version = "0.64", default-features = false }
