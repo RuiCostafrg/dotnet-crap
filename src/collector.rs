@@ -54,6 +54,11 @@ pub struct CollectOptions {
     pub include: Vec<String>,
     /// Exclude globs, as `ScanOptions::exclude`.
     pub exclude: Vec<String>,
+    /// New directory that also receives the validated raw Cobertura reports,
+    /// keeping their paths relative to the private results directory, so other
+    /// tools can reuse them without running the tests again. Existing paths
+    /// are rejected, and it is created only when collection succeeds.
+    pub reports_dir: Option<PathBuf>,
 }
 
 /// Snapshot selected bytes, run trusted tests in the canonical source root, then
@@ -62,6 +67,9 @@ pub struct CollectOptions {
 pub fn collect(options: &CollectOptions) -> Result<()> {
     validate_options(options)?;
     validate_destination(&options.output)?;
+    if let Some(dir) = &options.reports_dir {
+        validate_reports_dir(dir, &options.output)?;
+    }
     let selection = ScanOptions {
         root: options.root.clone(),
         paths: options.paths.clone(),
@@ -117,7 +125,18 @@ pub fn collect(options: &CollectOptions) -> Result<()> {
         fail!(Collection, "trusted test command failed: {status}");
     }
     snapshot.verify_sources()?;
-    let reports = find_reports(results.path(), options.expected_reports)?;
+    let mut reports = find_reports(results.path(), options.expected_reports)?;
+    // Copy kept reports first and parse the copies, so the kept files are the
+    // exact bytes behind the evidence and are copied before the final source
+    // verification.
+    let kept = match &options.reports_dir {
+        Some(dir) => {
+            let (stage, staged) = stage_reports(dir, results.path(), &reports)?;
+            reports = staged;
+            Some((stage, dir))
+        }
+        None => None,
+    };
     let lines = crate::cobertura::parse_reports_counted(snapshot.root(), &sources, &reports)?;
     let evidence = build_evidence(lines, &hashes);
     let parent = destination_parent(&options.output);
@@ -130,9 +149,100 @@ pub fn collect(options: &CollectOptions) -> Result<()> {
     crate::evidence::check_snapshot(stage.path(), &bindings)?;
     snapshot.verify_sources()?;
     validate_destination(&options.output)?;
-    stage
-        .persist_noclobber(&options.output)
-        .context(ErrorKind::Output, "publishing native coverage")?;
+    let kept = match kept {
+        Some((reports_stage, dir)) => {
+            publish_reports(&reports_stage, dir)?;
+            Some(dir)
+        }
+        None => None,
+    };
+    if let Err(error) = stage.persist_noclobber(&options.output) {
+        let cleanup = kept.map(fs::remove_dir_all).transpose().err();
+        return Err(error.error).with_context(ErrorKind::Output, || match cleanup {
+            None => "publishing native coverage".to_owned(),
+            Some(e) => format!(
+                "publishing native coverage (the reports directory was kept: \
+                 removing it failed: {e})"
+            ),
+        });
+    }
+    Ok(())
+}
+
+/// Reject a reports directory that exists, lacks an existing parent, or
+/// names the coverage output, before any process work.
+fn validate_reports_dir(dir: &Path, output: &Path) -> Result<()> {
+    // Compare absolute paths so `coverage.json` and `./coverage.json` match.
+    if std::path::absolute(dir).kind(ErrorKind::Output)?
+        == std::path::absolute(output).kind(ErrorKind::Output)?
+    {
+        fail!(Output, "reports directory cannot be the coverage output");
+    }
+    if !destination_parent(dir).is_dir() {
+        fail!(
+            Output,
+            "reports directory parent must be an existing directory"
+        );
+    }
+    match fs::symlink_metadata(dir) {
+        Ok(_) => fail!(Output, "reports directory must not already exist"),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(e).kind(ErrorKind::Output),
+    }
+}
+
+/// Copy the validated reports into a fresh directory beside `dir`, keeping
+/// their paths relative to `results`, and return it with the copies' paths.
+fn stage_reports(
+    dir: &Path,
+    results: &Path,
+    reports: &[PathBuf],
+) -> Result<(tempfile::TempDir, Vec<PathBuf>)> {
+    let stage = tempfile::Builder::new()
+        .prefix(".dotnet-crap-reports-")
+        .tempdir_in(destination_parent(dir))
+        .kind(ErrorKind::Output)?;
+    let mut staged = Vec::with_capacity(reports.len());
+    for report in reports {
+        let relative = report.strip_prefix(results).kind(ErrorKind::Output)?;
+        let target = stage.path().join(relative);
+        if let Some(parent) = target.parent() {
+            fs::create_dir_all(parent).kind(ErrorKind::Output)?;
+        }
+        fs::copy(report, &target).kind(ErrorKind::Output)?;
+        staged.push(target);
+    }
+    Ok((stage, staged))
+}
+
+/// Create `dir` exclusively and move the staged entries into it. Creating the
+/// directory fails if anything exists there, so an existing directory is
+/// never merged into or replaced (a directory rename on Unix would replace an
+/// empty one). If a move fails, the created `dir` is removed; if that
+/// removal also fails, `dir` is kept and the error says so.
+fn publish_reports(stage: &tempfile::TempDir, dir: &Path) -> Result<()> {
+    if let Err(e) = fs::create_dir(dir) {
+        if e.kind() == std::io::ErrorKind::AlreadyExists {
+            fail!(Output, "reports directory must not already exist");
+        }
+        return Err(e).kind(ErrorKind::Output);
+    }
+    let moved = fs::read_dir(stage.path()).and_then(|mut entries| {
+        entries.try_for_each(|entry| {
+            let entry = entry?;
+            fs::rename(entry.path(), dir.join(entry.file_name()))
+        })
+    });
+    if let Err(e) = moved {
+        let cleanup = fs::remove_dir_all(dir).err();
+        return Err(e).with_context(ErrorKind::Output, || match cleanup {
+            None => "publishing coverage reports".to_owned(),
+            Some(c) => format!(
+                "publishing coverage reports (the partial reports directory was kept: \
+                 removing it failed: {c})"
+            ),
+        });
+    }
     Ok(())
 }
 
@@ -356,6 +466,7 @@ mod deadline_tests {
             respect_ignore_files: true,
             include: Vec::new(),
             exclude: Vec::new(),
+            reports_dir: None,
         }
     }
 
@@ -672,6 +783,7 @@ p=pathlib.Path(sys.argv[1])/'run'; p.mkdir()
             respect_ignore_files: true,
             include: Vec::new(),
             exclude: Vec::new(),
+            reports_dir: None,
         };
         crate::work::take();
         collect(&options).unwrap();

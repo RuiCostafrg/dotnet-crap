@@ -331,6 +331,7 @@ fn root_and_path_errors_come_before_symbol_errors() {
         respect_ignore_files: true,
         include: Vec::new(),
         exclude: Vec::new(),
+        reports_dir: None,
     })
     .unwrap_err();
     assert_eq!(error.to_string(), "invalid root");
@@ -384,6 +385,7 @@ fn collect_snapshots_files_that_need_the_fallback() {
         respect_ignore_files: true,
         include: Vec::new(),
         exclude: Vec::new(),
+        reports_dir: None,
     };
     // An invalid symbol is rejected before the test command runs: the
     // command would create the marker.
