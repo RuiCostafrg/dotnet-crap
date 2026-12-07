@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+- Add `--report FORMAT=PATH`, repeatable, to write further report formats from
+  the same scan, for example SARIF for code scanning plus HTML and JSON
+  artifacts.
+- The GitHub Action writes a Markdown job summary with counts, baseline results
+  and the highest scores above the threshold. It adds a `violations` output and
+  warns when callables exceed the threshold but the scan ran without
+  `--fail-on-score`. Set the `summary` input to `false` to turn off the summary.
+  These need dotnet-crap 2.1.0 or later. Earlier releases run unchanged.
+
 ## [2.0.0](https://github.com/RuiCostafrg/dotnet-crap/releases/tag/v2.0.0)
 
 - Add XML and standalone HTML reports. `--failing-only` now applies across

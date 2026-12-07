@@ -172,9 +172,19 @@ jobs:
         env:
           EXIT_CODE: ${{ steps.scan.outputs.exit-code }}
           SARIF: ${{ steps.scan.outputs.sarif-file }}
+          VIOLATIONS: ${{ steps.scan.outputs.violations }}
         run: |
           test "$EXIT_CODE" = 0
           test -f "$SARIF"
+          # From 2.1.0 the same scan writes the JSON report behind the job
+          # summary; earlier candidates must run exactly as before.
+          if [[ "$VERSION" =~ ^([0-9]+)\.([0-9]+)\. ]] \
+            && (( BASH_REMATCH[1] > 2 || (BASH_REMATCH[1] == 2 && BASH_REMATCH[2] >= 1) )); then
+            test "$VIOLATIONS" = 0
+            grep -qF '### dotnet-crap: passed' "$GITHUB_STEP_SUMMARY"
+          else
+            test -z "$VIOLATIONS"
+          fi
           python3 -I - "$SARIF" <<'PY'
           import json, sys
           report = json.load(open(sys.argv[1], encoding='utf-8'))
@@ -263,4 +273,4 @@ jobs:
         with:
           persist-credentials: false
       - run: bash scripts/test-install-action.sh
-      - run: python3 -m unittest discover -s tests -p 'test_action_sarif.py'
+      - run: python3 -m unittest discover -s tests -p 'test_action_*.py'

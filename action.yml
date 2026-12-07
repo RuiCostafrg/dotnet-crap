@@ -18,7 +18,10 @@ inputs:
   args:
     description: >-
       dotnet-crap arguments for the scan, one per line. Lines are passed as-is,
-      never evaluated by a shell. Blank lines are ignored.
+      never evaluated by a shell. Blank lines are ignored. Add
+      --fail-on-score to fail the step on score violations, and
+      `--report` with `html=crap.html` (2.1.0 or later) to also write other
+      report formats from the same scan.
     default: ''
   working-directory:
     description: Directory to run the scan in.
@@ -39,6 +42,12 @@ inputs:
       upload-sarif's default, which is derived from the workflow and job.
       Set distinct values when one job uploads several scans.
     default: ''
+  summary:
+    description: >-
+      Write a Markdown job summary of the scan (requires scan and dotnet-crap
+      2.1.0 or later): counts, baseline results and the highest scores above
+      the threshold.
+    default: 'true'
   token:
     description: Token used by gh to download release assets and verify attestations (read access is enough).
     default: ${{ github.token }}
@@ -61,6 +70,11 @@ outputs:
   sarif-file:
     description: SARIF report path when sarif is true.
     value: ${{ steps.scan.outputs.sarif-file }}
+  violations:
+    description: >-
+      Number of reported callables above the threshold, when scan is true and
+      the release is 2.1.0 or later.
+    value: ${{ steps.scan.outputs.violations }}
 runs:
   using: composite
   steps:
@@ -83,6 +97,8 @@ runs:
         DOTNET_CRAP_ACTION_EXECUTABLE: ${{ steps.install.outputs.executable }}
         DOTNET_CRAP_ACTION_ARGS: ${{ inputs.args }}
         DOTNET_CRAP_ACTION_SARIF: ${{ inputs.sarif }}
+        DOTNET_CRAP_ACTION_SUMMARY: ${{ inputs.summary }}
+        DOTNET_CRAP_ACTION_VERSION: ${{ steps.install.outputs.version }}
       run: bash "$GITHUB_ACTION_PATH/action/scan.sh"
     - name: Upload SARIF to code scanning
       if: inputs.scan == 'true' && inputs.upload-sarif == 'true' && steps.scan.outputs.sarif-file != ''
