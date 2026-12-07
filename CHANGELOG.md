@@ -1,6 +1,6 @@
 # Changelog
 
-## 2.0.0
+## [2.0.0](https://github.com/RuiCostafrg/dotnet-crap/releases/tag/v2.0.0)
 
 - Add XML and standalone HTML reports. `--failing-only` now applies across
   report formats and lists callables strictly above the score threshold.
@@ -11,6 +11,8 @@
 - Includes the path and publication fixes listed under 1.0.1.
 
 ## 1.0.1
+
+Not published separately; these fixes shipped in 2.0.0.
 
 - Keep report and baseline publication tied to the coverage and baseline paths
   used by the scan, even if a Rust library caller changes its working directory.
