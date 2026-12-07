@@ -142,6 +142,103 @@ fn report_formats_filter_by_score_and_only_fail_by_opt_in() {
     assert!(results[0].get("locations").is_none());
 }
 #[test]
+fn extra_reports_match_single_format_scans() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(
+        dir.path().join("a.cs"),
+        "class C { int Passing() => 1; int F(int x) => x > 0 ? 1 : 0; }",
+    )
+    .unwrap();
+    let out = tempfile::tempdir().unwrap();
+    let path = |name: &str| out.path().join(name).to_str().unwrap().to_owned();
+    let flags = ["--threshold", "2", "--failing-only"];
+    let combined = run(
+        dir.path(),
+        &[
+            &flags[..],
+            &[
+                "--format",
+                "sarif",
+                "--fail-on-score",
+                "--report",
+                &format!("json={}", path("r.json")),
+                "--report",
+                &format!("html={}", path("r.html")),
+                "--report",
+                &format!("text={}", path("r.txt")),
+                "--top",
+                "1",
+            ],
+        ]
+        .concat(),
+    );
+    // The gate and stdout are those of the primary format.
+    assert_eq!(combined.status.code(), Some(1), "{combined:?}");
+    let single = |format: &str| run(dir.path(), &[&flags[..], &["--format", format]].concat());
+    assert_eq!(combined.stdout, single("sarif").stdout);
+    assert_eq!(fs::read(path("r.json")).unwrap(), single("json").stdout);
+    assert_eq!(fs::read(path("r.html")).unwrap(), single("html").stdout);
+    let top = run(dir.path(), &[&flags[..], &["--top", "1"]].concat());
+    assert_eq!(fs::read(path("r.txt")).unwrap(), top.stdout);
+}
+
+#[test]
+fn extra_reports_reject_shared_destinations_and_bad_values() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("a.cs"), "class C { int F() => 1; }").unwrap();
+    let report = dir.path().join("r.json");
+    let spec = |format: &str| format!("{format}={}", report.to_str().unwrap());
+    for args in [
+        vec![
+            "--report".to_owned(),
+            spec("json"),
+            "--report".to_owned(),
+            spec("xml"),
+        ],
+        vec![
+            "--output".to_owned(),
+            report.to_str().unwrap().to_owned(),
+            "--report".to_owned(),
+            spec("sarif"),
+        ],
+        vec![
+            "--write-baseline".to_owned(),
+            report.to_str().unwrap().to_owned(),
+            "--report".to_owned(),
+            spec("json"),
+        ],
+        vec!["--report".to_owned(), "csv=x.csv".to_owned()],
+        vec!["--report".to_owned(), "json".to_owned()],
+        vec!["--report".to_owned(), "json=".to_owned()],
+        vec![
+            "--format".to_owned(),
+            "json".to_owned(),
+            "--top".to_owned(),
+            "1".to_owned(),
+        ],
+    ] {
+        let args = args.iter().map(String::as_str).collect::<Vec<_>>();
+        let output = run(dir.path(), &args);
+        assert_eq!(output.status.code(), Some(2), "{args:?}: {output:?}");
+        assert!(!report.exists(), "{args:?}");
+    }
+    // --top is accepted when any report is text.
+    let text = dir.path().join("r.txt");
+    let ok = run(
+        dir.path(),
+        &[
+            "--format",
+            "json",
+            "--top",
+            "1",
+            "--report",
+            &format!("text={}", text.to_str().unwrap()),
+        ],
+    );
+    assert!(ok.status.success(), "{ok:?}");
+    assert!(text.exists());
+}
+#[test]
 fn dotnet_fixture() {
     if std::env::var_os("DOTNET_CRAP_E2E").is_none() {
         return;
