@@ -47,12 +47,13 @@ and 4 at 100%. The default threshold is 10. Scores strictly above it are violati
 
 Starting in 2.0.0, choose `--format text`, `json`, `xml`, `html`, or
 `sarif`. Use `--output PATH` to save a report and `--failing-only` to list
-only callables that exceed the threshold. HTML reports are self-contained. Add `--report FORMAT=PATH`, repeatably, to
-write more formats from the same scan.
+only callables that exceed the threshold. HTML reports are self-contained. From 2.1.0, add
+`--report FORMAT=PATH`, repeatably, to write more formats from the same scan.
 
 ```sh
 dotnet-crap --root . --threshold 10 --failing-only --format html --output crap-report.html src
 dotnet-crap --root . --threshold 10 --fail-on-score --format json src
+# 2.1.0 or later:
 dotnet-crap --root . --format sarif --output crap.sarif --report html=crap.html --report json=crap.json src
 ```
 
