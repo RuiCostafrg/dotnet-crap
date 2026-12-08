@@ -124,8 +124,11 @@ was dispatched manually after scheduled syncs stalled, and opened the
 merged after its four archive hashes matched the release `.sha256` files and
 installation checks passed. Published verification run
 [48128816954](https://github.com/RuiCostafrg/dotnet-crap/actions/runs/48128816954)
-passed all 24 jobs on attempt 5. Attempts 1 to 4 had no `macos-26` runner
-assigned before the job timeout, so they skipped every channel check.
+passed all 24 jobs on attempt 5. In attempts 1 to 4, release authentication
+and the linux-x64, linux-arm64, osx-x64 and win-x64 release tool checks
+passed, but the osx-arm64 tool check had no `macos-26` runner assigned before
+its timeout. The shell installer, Homebrew, NuGet and Action checks depend on
+it and were skipped.
 
 ## v2.0.0 verification
 
