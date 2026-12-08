@@ -10,12 +10,12 @@ version without `v` and a full lowercase 40-character expected source SHA.
 There is no moving `latest` or candidate-artifact fallback.
 
 Once the GitHub release exists, set the version and full tagged commit SHA.
-The values below are for v2.0.0. Replace both with the release you are verifying,
+The values below are for v2.1.0. Replace both with the release you are verifying,
 then run `verify-release.yml`.
 
 ```sh
-release_version=2.0.0
-release_source_sha=04655e319e7876c2dab8c3676cdfe0a0d11d26c0
+release_version=2.1.0
+release_source_sha=7857f03431749ef4825030089df894552359bde9
 gh workflow run verify-release.yml --repo RuiCostafrg/dotnet-crap --ref main \
   -f version="$release_version" -f source-sha="$release_source_sha"
 ```
@@ -112,6 +112,21 @@ tests exercise input validation, provenance command restrictions and rejection,
 checksum tampering and installed-byte identity. They do not replace
 live verification of GitHub or the tap.
 
+## v2.1.0 verification
+
+Version 2.1.0 was staged by `publish-nuget.yml` run
+[48061035623](https://github.com/RuiCostafrg/dotnet-crap/actions/runs/48061035623)
+from source `7857f03431749ef4825030089df894552359bde9` and promoted by the owner.
+The Homebrew sync run
+[48111180994](https://github.com/RuiCostafrg/homebrew-tap/actions/runs/48111180994)
+was dispatched manually after scheduled syncs stalled, and opened the
+[formula update](https://github.com/RuiCostafrg/homebrew-tap/pull/38), which
+merged after its four archive hashes matched the release `.sha256` files and
+installation checks passed. Published verification run
+[48128816954](https://github.com/RuiCostafrg/dotnet-crap/actions/runs/48128816954)
+passed all 24 jobs on attempt 5. Attempts 1 to 4 had no `macos-26` runner
+assigned before the job timeout, so they skipped every channel check.
+
 ## v2.0.0 verification
 
 Version 2.0.0 was staged by `publish-nuget.yml` run
@@ -144,18 +159,18 @@ NuGet.org on all five tool RIDs, and the GitHub Action.
 ## Install the authenticated NuGet package locally
 
 To install the exact bytes built by the release workflow instead, download
-`dotnet-crap.2.0.0.nupkg` from the
-[v2.0.0 GitHub release](https://github.com/RuiCostafrg/dotnet-crap/releases/tag/v2.0.0)
-and save it as `./download/dotnet-crap.2.0.0.nupkg`. The commands below
+`dotnet-crap.2.1.0.nupkg` from the
+[v2.1.0 GitHub release](https://github.com/RuiCostafrg/dotnet-crap/releases/tag/v2.1.0)
+and save it as `./download/dotnet-crap.2.1.0.nupkg`. The commands below
 verify its provenance and install it with an empty cache and only that local feed.
 
 ```sh
 (
   set -e
-  gh attestation verify ./download/dotnet-crap.2.0.0.nupkg --repo RuiCostafrg/dotnet-crap \
-    --cert-identity https://github.com/RuiCostafrg/dotnet-crap/.github/workflows/release.yml@refs/tags/v2.0.0 \
-    --source-ref refs/tags/v2.0.0 \
-    --source-digest 04655e319e7876c2dab8c3676cdfe0a0d11d26c0
+  gh attestation verify ./download/dotnet-crap.2.1.0.nupkg --repo RuiCostafrg/dotnet-crap \
+    --cert-identity https://github.com/RuiCostafrg/dotnet-crap/.github/workflows/release.yml@refs/tags/v2.1.0 \
+    --source-ref refs/tags/v2.1.0 \
+    --source-digest 7857f03431749ef4825030089df894552359bde9
   tmp_dir=$(mktemp -d)
   trap 'rm -rf "$tmp_dir"' EXIT
   cat > "$tmp_dir/NuGet.Config" <<'EOF'
@@ -166,6 +181,6 @@ verify its provenance and install it with an empty cache and only that local fee
 </configuration>
 EOF
   NUGET_PACKAGES="$tmp_dir/packages" dotnet tool install --global dotnet-crap \
-    --version 2.0.0 --configfile "$tmp_dir/NuGet.Config" --add-source "$PWD/download"
+    --version 2.1.0 --configfile "$tmp_dir/NuGet.Config" --add-source "$PWD/download"
 )
 ```
