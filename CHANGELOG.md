@@ -5,7 +5,7 @@
 - Pin the Tree-sitter C# grammar to upstream commit `e3971fc`, 12 commits
   after the 0.24.0 release, because no newer version is published. `with`,
   `partial` and `required` now parse as identifiers, for example
-  `var partial = ...;`, so files that use them no longer fail to parse.
+  `var partial = ...;`, so they no longer make a file fail to parse.
   On the evaluated projects no existing complexity, callable location or SARIF
   fingerprint changed. CsvHelper's `RecordParser.cs` now parses; its other
   unparsed files hit remaining grammar gaps, so a full CsvHelper scan still
