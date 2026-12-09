@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+- Pin the Tree-sitter C# grammar to upstream commit `e3971fc`, 12 commits
+  after the 0.24.0 release, because no newer version is published. `with`,
+  `partial` and `required` now parse as identifiers, for example
+  `var partial = ...;`, so more files are scored without `--skip-unparsed`.
+  On the evaluated projects no existing complexity, callable location or SARIF
+  fingerprint changed. CsvHelper's `RecordParser.cs` now parses. See
+  [Grammar pin](docs/PREPROCESSOR.md#grammar-pin).
+
 ## [2.1.0](https://github.com/RuiCostafrg/dotnet-crap/releases/tag/v2.1.0)
 
 - Add `collect --reports-dir DIR` to keep the validated Cobertura reports for
