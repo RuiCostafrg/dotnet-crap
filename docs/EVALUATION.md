@@ -126,9 +126,13 @@ cast. The grammar was upgraded in 0.2.2. On the same corpus, CsvHelper then scor
 unchanged. The timings above describe the original run.
 
 Since 2.2.0 the grammar is pinned to the unreleased upstream commit `e3971fc`
-([Grammar pin](PREPROCESSOR.md#grammar-pin)). It also parses `RecordParser.cs`,
-so CsvHelper has one fewer unparsed file. No existing score changed in any of
-the evaluated projects.
+([Grammar pin](PREPROCESSOR.md#grammar-pin)). The timed run above predates the
+pin. It was checked separately with a scan-only comparison (no coverage, with
+and without `--define NET`, `--skip-unparsed`) of 2.1.0 against the pinned
+build on GuardClauses, CsvHelper, eShopOnWeb and CleanArchitecture at the
+commits in `evaluation/projects.json`, plus Dapper at `050288c`. No existing
+complexity, callable location or SARIF fingerprint changed. The pinned grammar
+also parses `RecordParser.cs`, so CsvHelper has one fewer unparsed file.
 
 ### Integration friction
 
