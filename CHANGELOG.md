@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## [2.2.0](https://github.com/RuiCostafrg/dotnet-crap/releases/tag/v2.2.0)
 
 - Pin the Tree-sitter C# grammar to upstream commit `e3971fc`, 12 commits
   after the 0.24.0 release, because no newer version is published. `with`,
