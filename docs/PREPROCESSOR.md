@@ -1,7 +1,8 @@
 # Conditional compilation fallback
 
 `dotnet-crap` reads C# as written, with the Tree-sitter C# grammar
-(`tree-sitter-c-sharp` 0.24.x). The grammar accepts preprocessor directives
+(`tree-sitter-c-sharp` 0.24.0 plus unreleased upstream fixes; see
+[Grammar pin](#grammar-pin)). The grammar accepts preprocessor directives
 only around whole members or statements, so some valid C# fails to parse:
 
 1. An `#if` that splits a declaration or statement, such as a method header
@@ -113,7 +114,7 @@ grammar 0.23.5 allowed it, so a file whose `#if` groups surround whole
 members, statements or expressions is still scored as written, both branches
 included. The table lives in `src/placement.rs`; it was derived mechanically
 from 0.23.5's `node-types.json` (supertypes expanded) and checked against
-0.24.0, whose extra placements are the ones that trigger the fallback:
+0.24.0 and the pinned upstream commit, which derive identical tables. Their extra placements are the ones that trigger the fallback:
 
 - `#if` directly inside a method, constructor, destructor, operator,
   conversion operator, accessor or local function (a header followed by a body
@@ -169,7 +170,22 @@ such check, because the fallback blanks every directive line it reads as code.
   program that is not a file-based app, where the compiler rejects them.
   A file that fails to parse for another reason can therefore be scored
   through the fallback although the compiler would not build it.
-- Contextual keywords used as identifiers (`var with = ...`) and non-UTF-8
-  sources are not addressed; those files still fail.
+- Grammar gaps that no directive causes, such as `and` used as a pattern
+  designation, an assignment to a ref-returning call
+  (`Unsafe.Add(ref x, i) = v;`) and non-UTF-8 sources, are not addressed;
+  those files still fail.
 - While a file is resolved, its decoded and resolved texts are both held, so
   that file briefly uses twice its text.
+
+## Grammar pin
+
+The grammar is pinned to upstream commit
+[`e3971fc`](https://github.com/tree-sitter/tree-sitter-c-sharp/commit/e3971fcb53bf5573a7e0d4ff6db46d2a77a4bf71),
+12 commits after the 0.24.0 release, because no later version has been
+published. Those commits let `with`, `partial` and `required` be identifiers
+and fix some generic-name, conditional-access and `out` declaration parses.
+On the five evaluated projects (GuardClauses, CsvHelper, eShopOnWeb,
+CleanArchitecture and Dapper), scanned with and without `--define NET`, the
+pin changed no existing complexity, callable location or SARIF fingerprint.
+CsvHelper's `RecordParser.cs` now parses. The pin moves to the next published
+release that keeps these results.

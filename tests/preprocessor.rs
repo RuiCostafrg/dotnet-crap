@@ -171,6 +171,15 @@ fn files_that_parse_as_written_ignore_defines() {
 }
 
 #[test]
+fn contextual_keywords_parse_as_identifiers() {
+    // `with`, `required` and `partial` are ordinary identifiers outside their
+    // keyword positions; the grammar rejected them before upstream f4b0f08.
+    let text = "class C\n{\n    int M(int with, int required)\n    {\n        var partial = with > 0 && required > 0;\n        return partial ? with : required;\n    }\n}\n";
+    let dir = tree(&[("C.cs", text)]);
+    assert_eq!(callables(dir.path(), &[]), [(3, "M".to_owned(), 3)]);
+}
+
+#[test]
 fn unresolvable_files_keep_the_original_syntax_error() {
     for text in [
         // Still invalid once resolved.
@@ -179,8 +188,8 @@ fn unresolvable_files_keep_the_original_syntax_error() {
         "class C {\n int F()\n#if X\n { return 1; }\n",
         "class C {\n int F()\n#if X &&\n { return 1; }\n#else\n ;\n#endif\n}\n",
         "class C {\n int F()\n#ifdef X\n { return 1; }\n#endif\n}\n",
-        // Nothing to resolve: a grammar limitation.
-        "class C { void M() { var with = 1; } }\n",
+        // Nothing to resolve: a grammar limitation (`and` as a designation).
+        "class C { void M(object o) { if (o is string and) { } } }\n",
     ] {
         let dir = tree(&[("Bad.cs", text)]);
         for defines in [&[][..], &["X"]] {
