@@ -11,11 +11,11 @@ new violations.
 
 ## Install
 
-The published 2.2.0 [NuGet tool](https://www.nuget.org/packages/dotnet-crap) runs on .NET 10
+The published 2.3.0 [NuGet tool](https://www.nuget.org/packages/dotnet-crap) runs on .NET 10
 and .NET 11. It supports macOS and Linux on x64 and ARM64, plus Windows x64.
 
 ```sh
-dotnet tool install --global dotnet-crap --version 2.2.0
+dotnet tool install --global dotnet-crap --version 2.3.0
 dotnet-crap --version
 ```
 
@@ -109,9 +109,9 @@ the pinned release on Ubuntu or macOS, runs the scan, and uploads
 `security-events: write` on the workflow job for this example.
 
 ```yaml
-- uses: RuiCostafrg/dotnet-crap@d4a104fe32cc6d2c8389c2a6d8becd2ed8cf5b5f # v2.2.0
+- uses: RuiCostafrg/dotnet-crap@669008ae6b655e5c66780b53edd0d7e5bf83969b # v2.3.0
   with:
-    version: '2.2.0'
+    version: '2.3.0'
     scan: true
     sarif: true
     upload-sarif: true
