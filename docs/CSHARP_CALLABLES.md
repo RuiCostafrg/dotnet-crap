@@ -6,6 +6,9 @@ limits. It covers syntax as written by the Tree-sitter C# grammar (`tree-sitter-
 [the grammar pin](PREPROCESSOR.md#grammar-pin)). It is not Roslyn semantics: overloads, generic constraints, and
 conversions are not resolved. Conditional-compilation symbols are applied only
 to files that do not parse as written ([conditional compilation](PREPROCESSOR.md)).
+Two valid forms the grammar rejects, assignment to a ref-returning call and
+`and` as a pattern designation, are rewritten in place first
+([grammar gaps](PREPROCESSOR.md#grammar-gaps)).
 
 Complexity starts at 1 and adds one for each `if`, loop, `catch`, ternary,
 non-default case label, non-discard switch-expression arm, `when` guard,
