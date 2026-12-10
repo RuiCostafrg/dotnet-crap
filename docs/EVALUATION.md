@@ -105,13 +105,13 @@ CsvHelper has 11 files, of 106 selected, that tree-sitter-c-sharp 0.23.5 cannot
 parse. With `--skip-unparsed` they are listed and not scored. Without it, the
 whole scan fails. The constructs:
 
-| Construct | Files | Parses with grammar 0.24.0? | With the pinned `e3971fc`? |
-|---|---|---|---|
-| Assignment to a ref-returning call, `Unsafe.Add(ref x, i) = v;` | 7 (`Internal/*`, `CsvReader.*`, `CsvSeparatorStream.Scan`) | No | No |
-| `#if` splitting a `where` clause, switch arm or initializer | 4, together with the row above | Not needed: the preprocessor fallback already handles these | Same |
-| `partial` used as a local variable name | `Generators/RecordParser.cs` | No | Yes |
-| `and` used as a pattern designation | `Linq/Internal/Planning/QueryRewriter.cs` | No | No |
-| C# 14 `extension(T) { … }` block | `Polyfills/Extensions.cs` | Yes | Yes |
+| Construct | Files | Parses with grammar 0.24.0? | With the pinned `e3971fc`? | With the 2.3.0 rewrites? |
+|---|---|---|---|---|
+| Assignment to a ref-returning call, `Unsafe.Add(ref x, i) = v;` | 7 (`Internal/*`, `CsvReader.*`, `CsvSeparatorStream.Scan`) | No | No | Yes |
+| `#if` splitting a `where` clause, switch arm or initializer | 4, together with the row above | Not needed: the preprocessor fallback already handles these | Same | Same |
+| `partial` used as a local variable name | `Generators/RecordParser.cs` | No | Yes | Yes |
+| `and` used as a pattern designation | `Linq/Internal/Planning/QueryRewriter.cs` | No | No | Yes |
+| C# 14 `extension(T) { … }` block | `Polyfills/Extensions.cs` | Yes | Yes | Yes |
 
 So upgrading to tree-sitter-c-sharp 0.24.0, released 2026-11-18, would recover
 only one file. The ref-return assignment is a grammar gap in both versions and
@@ -131,8 +131,14 @@ pin. It was checked separately with a scan-only comparison (no coverage, with
 and without `--define NET`, `--skip-unparsed`) of 2.1.0 against the pinned
 build on GuardClauses, CsvHelper, eShopOnWeb and CleanArchitecture at the
 commits in `evaluation/projects.json`, plus Dapper at `050288c`. No existing
-complexity, callable location or SARIF fingerprint changed. The pinned grammar
-also parses `RecordParser.cs`, so CsvHelper has one fewer unparsed file.
+complexity, callable location, SARIF fingerprint or baseline (body)
+fingerprint changed. The pinned grammar also parses `RecordParser.cs`, so
+CsvHelper has one fewer unparsed file.
+
+Since 2.3.0, files that still fail are rewritten in place for the two remaining
+gaps ([Grammar gaps](PREPROCESSOR.md#grammar-gaps)). The same scan-only
+comparison of 2.2.0 against 2.3.0 shows every file in CsvHelper's `src` parsing
+(219 more callables) and nothing else changed in the five projects.
 
 ### Integration friction
 

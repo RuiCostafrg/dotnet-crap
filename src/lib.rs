@@ -32,6 +32,8 @@ pub mod baseline;
 mod changed;
 /// Native coverage schema, reading and validation.
 mod evidence;
+// Same-length rewrites for valid C# the pinned grammar rejects.
+mod grammar_gaps;
 /// Deterministic ordered worker pool for per-file work.
 mod par;
 /// Partial scoring of files that do not parse.
@@ -610,14 +612,21 @@ impl FileContext<'_> {
         let (source, tree) = if tree.root_node().has_error()
             || placement::misplaced_directive(tree.root_node(), &source)
         {
+            let reparsed = self.reparse(parser, &source, &tree);
             // Partial scoring reads the original tree of a file with errors.
             let original = (self.partial_unparsed && tree.root_node().has_error()).then_some(tree);
-            match self.reparse_resolved(parser, &source) {
-                Some(resolved) => {
+            match reparsed {
+                // A grammar gap in the text as written: the rewritten tree is
+                // scored against the text as written.
+                Some((None, rewritten)) => {
+                    drop(original);
+                    (source, rewritten)
+                }
+                Some((Some(resolved), tree)) => {
                     drop(original);
                     drop(source);
                     resolved_text = true;
-                    resolved
+                    (resolved, tree)
                 }
                 // With partial scoring, the original tree is scored and only
                 // its intact callables are kept below.
@@ -699,19 +708,51 @@ impl FileContext<'_> {
         })
     }
 
-    /// Resolve conditional compilation in a source whose tree has errors and
-    /// parse it again. `None` means the original syntax error stands.
-    fn reparse_resolved(
+    /// Parse a source that did not parse as written again: first with the
+    /// grammar gaps of its own text rewritten, then with conditional
+    /// compilation resolved, then resolved and rewritten. Returns the resolved
+    /// text the tree is scored against (`None`: the text as written) and an
+    /// error-free tree; `None` means the original syntax error stands.
+    fn reparse(
         &self,
         parser: &mut TsParser,
         source: &str,
-    ) -> Option<(String, tree_sitter::Tree)> {
+        tree: &tree_sitter::Tree,
+    ) -> Option<(Option<String>, tree_sitter::Tree)> {
+        if tree.root_node().has_error() {
+            // A rewritten tree must also pass the placement check that the
+            // text as written is held to.
+            if let Some(rewritten) = Self::reparse_rewritten(parser, source, tree)
+                .filter(|t| !placement::misplaced_directive(t.root_node(), source))
+            {
+                return Some((None, rewritten));
+            }
+        }
         let resolved = preprocess::resolve(source, self.defines)?;
         // A parser that returns no tree leaves the original error standing.
         let tree = parser.parse(&resolved, None)?;
         #[cfg(test)]
         work::count(work::Unit::Parse);
-        (!tree.root_node().has_error()).then_some((resolved, tree))
+        let tree = if tree.root_node().has_error() {
+            Self::reparse_rewritten(parser, &resolved, &tree)?
+        } else {
+            tree
+        };
+        Some((Some(resolved), tree))
+    }
+
+    /// Parse `text` again with its grammar gaps rewritten, keeping only an
+    /// error-free tree. The tree's byte offsets are those of `text`.
+    fn reparse_rewritten(
+        parser: &mut TsParser,
+        text: &str,
+        tree: &tree_sitter::Tree,
+    ) -> Option<tree_sitter::Tree> {
+        let rewritten = grammar_gaps::rewrite(tree.root_node(), text)?;
+        let tree = parser.parse(&rewritten, None)?;
+        #[cfg(test)]
+        work::count(work::Unit::Parse);
+        (!tree.root_node().has_error()).then_some(tree)
     }
 }
 

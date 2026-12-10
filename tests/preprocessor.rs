@@ -1,5 +1,6 @@
 //! Conditional-compilation fallback for files that do not parse as written.
 use dotnet_crap::{
+    baseline,
     collector::{collect, CollectOptions},
     scan, ErrorKind, ReportFormat, ScanOptions,
 };
@@ -180,6 +181,64 @@ fn contextual_keywords_parse_as_identifiers() {
 }
 
 #[test]
+fn grammar_gaps_are_rewritten_and_scored_as_written() {
+    // An assignment to a ref-returning call and `and` as a designation: both
+    // valid C# the grammar rejects. Decisions inside them still count.
+    let text = "class C\n{\n    void Set(int[] a, int i, bool f)\n    {\n        Unsafe.Add(ref a[0], i) = f ? 1 : 2;\n        Unsafe.Add(ref a[0], i + 1) |= i > 0 && f ? 4 : 8;\n    }\n\n    int Len(object o) => o is string and ? and.Length : 0;\n}\n";
+    let dir = tree(&[("C.cs", text)]);
+    assert_eq!(
+        callables(dir.path(), &[]),
+        [(3, "Set".to_owned(), 4), (9, "Len".to_owned(), 2)]
+    );
+    // Body fingerprints, which baselines keep, hash the tokens as written, not
+    // the rewritten ones: the rewritten text parses on its own but
+    // fingerprints differently.
+    let fingerprints = |root: &Path| -> Vec<String> {
+        let result = scan(&options(root, &[])).unwrap();
+        baseline::Baseline::from_items(&result.report().functions, 0.0)
+            .entries
+            .into_iter()
+            .map(|e| e.fingerprint)
+            .collect()
+    };
+    let rewritten = text
+        .replace("Add(ref a[0], i)", "Add[ref a[0], i]")
+        .replace("Add(ref a[0], i + 1)", "Add[ref a[0], i + 1]")
+        .replace("string and ?", "string an_ ?");
+    let other = tree(&[("C.cs", &rewritten)]);
+    let (as_written, as_rewritten) = (fingerprints(dir.path()), fingerprints(other.path()));
+    assert_eq!(as_written.len(), 2);
+    assert!(as_written.iter().zip(&as_rewritten).all(|(a, b)| a != b));
+    let output = cli(dir.path(), &[]);
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
+fn grammar_gaps_combine_with_conditional_compilation() {
+    // Needs both the conditional resolved and the target rewritten.
+    let text = "class C\n{\n    int G(int[] a)\n#if X\n    { Unsafe.Add(ref a[0], 1) = 2; return a[0] > 0 ? 1 : 0; }\n#else\n    ;\n#endif\n}\n";
+    let dir = tree(&[("C.cs", text)]);
+    assert_eq!(callables(dir.path(), &["X"]), [(3, "G".to_owned(), 2)]);
+    // Whole-member conditionals parse as written once the target is
+    // rewritten, so both branches are scored, as in any file that parses as
+    // written, whatever is defined.
+    let text = "class C\n{\n#if X\n    int A() { return 1; }\n#else\n    int B() { return 2; }\n#endif\n    void S(int[] a) { Unsafe.Add(ref a[0], 1) = 2; }\n}\n";
+    let dir = tree(&[("C.cs", text)]);
+    let expected = [
+        (4, "A".to_owned(), 1),
+        (6, "B".to_owned(), 1),
+        (8, "S".to_owned(), 1),
+    ];
+    assert_eq!(callables(dir.path(), &[]), expected);
+    assert_eq!(callables(dir.path(), &["X"]), expected);
+}
+
+#[test]
 fn unresolvable_files_keep_the_original_syntax_error() {
     for text in [
         // Still invalid once resolved.
@@ -188,8 +247,9 @@ fn unresolvable_files_keep_the_original_syntax_error() {
         "class C {\n int F()\n#if X\n { return 1; }\n",
         "class C {\n int F()\n#if X &&\n { return 1; }\n#else\n ;\n#endif\n}\n",
         "class C {\n int F()\n#ifdef X\n { return 1; }\n#endif\n}\n",
-        // Nothing to resolve: a grammar limitation (`and` as a designation).
-        "class C { void M(object o) { if (o is string and) { } } }\n",
+        // Nothing to resolve or rewrite: a grammar limitation (assignment to a
+        // ref-returning call without arguments).
+        "class C { void M() { R() = 1; } }\n",
     ] {
         let dir = tree(&[("Bad.cs", text)]);
         for defines in [&[][..], &["X"]] {
