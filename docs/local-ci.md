@@ -4,8 +4,8 @@ Run the Linux CI checks on your own machine, then post a green `signoff/<stage>`
 commit status with [basecamp/gh-signoff](https://github.com/basecamp/gh-signoff).
 
 Use it when free Actions minutes run out — or as a fast pre-push gate. The GitHub
-Actions workflows stay untouched; this lane covers **Linux only** (the macOS
-matrix jobs remain hosted).
+Actions workflows stay untouched; this lane covers **Linux only** (the macOS and
+Windows matrix jobs remain hosted).
 
 ## Setup (Linux)
 
