@@ -1,23 +1,32 @@
-//! Same-length rewrites for two valid C# forms the pinned grammar rejects.
+//! Same-length rewrites for four valid C# forms the pinned grammar rejects.
 //!
 //! The grammar's assignment target (`lvalue_expression`) has no invocation, so
 //! an assignment to a ref-returning call (`Unsafe.Add(ref x, i) = v;`) is a
-//! syntax error (tree-sitter-c-sharp#484), and it reads `and` after a pattern
-//! as the pattern combinator even where it can only be a designation
-//! (`o is T and ? and.X : y`). A file that still fails after conditional
+//! syntax error (tree-sitter-c-sharp#484). It reads `and` after a pattern as the
+//! pattern combinator even where it can only be a designation
+//! (`o is T and ? and.X : y`), and `async` at the start of an expression as the
+//! modifier even where it can only be a name (`await async.M()`). It has no
+//! C# 13 `allows ref struct` constraint. A file that still fails after conditional
 //! compilation is resolved is rewritten in place:
 //!
 //! * the argument parentheses of a call that is directly followed by an
 //!   assignment operator become brackets, so the target is an element access;
-//! * an `and` followed by a token that cannot start a pattern becomes `an_`.
+//! * an `and` followed by a token that cannot start a pattern becomes `an_`;
+//! * an `async` followed by a token that cannot follow the modifier becomes
+//!   `asyn_`;
+//! * the spaces of an `allows ref struct` in a `where` clause become
+//!   underscores, so the constraint is a type name.
 //!
-//! Both rewrites keep every byte offset and line, add and remove no decision
+//! The rewrites keep every byte offset and line, add and remove no decision
 //! point, and are only used when the rewritten text parses without errors. The
 //! caller scores the rewritten tree against the text before rewriting, so
 //! names, signatures and fingerprints read the tokens as written.
 //!
 //! A call with no arguments (`R() = v;`) has no same-length element access and
-//! is left alone, so such a file still fails.
+//! is left alone, so such a file still fails. So is a call of something named
+//! `async` (`async(x)`), which starts like a lambda, and an `allows ref struct`
+//! written with anything but single spaces, whose one token would fingerprint
+//! differently from the three it stands for.
 
 use tree_sitter::Node;
 
@@ -32,6 +41,10 @@ const ASSIGNMENTS: &[&str] = &[
 const NOT_A_PATTERN: &[&str] = &[
     ")", "]", "}", ";", ",", "&&", "||", "?", "??", "=>", ":", "==", "!=",
 ];
+
+/// The C# 13 anti-constraint as it is rewritten, and what it is rewritten to.
+const ALLOWS: &[u8] = b"allows ref struct";
+const ALLOWS_NAME: &[u8] = b"allows_ref_struct";
 
 /// The leaf tokens of a tree in source order, without comments and without the
 /// zero-width (missing) nodes error recovery inserts.
@@ -74,6 +87,32 @@ fn assignment_at(source: &[u8], at: usize) -> bool {
     })
 }
 
+/// Whether the `async` that ends at `at` is a name, not the modifier. The
+/// modifier comes before a word (another modifier, a type, `delegate` or a
+/// parameter) or a `(`; a name can come before an operator or a closing token.
+/// Error recovery may split or skip those, so this reads the text.
+fn async_is_name(source: &[u8], at: usize) -> bool {
+    let mut rest = source[at..].trim_ascii_start();
+    while let [b'/', kind @ (b'/' | b'*'), body @ ..] = rest {
+        let end: &[u8] = if *kind == b'/' { b"\n" } else { b"*/" };
+        let Some(i) = body.windows(end.len()).position(|w| w == end) else {
+            return false;
+        };
+        rest = body[i + end.len()..].trim_ascii_start();
+    }
+    let word = rest
+        .iter()
+        .take_while(|b| b.is_ascii_alphanumeric() || **b == b'_' || !b.is_ascii())
+        .count();
+    match &rest[..word] {
+        b"" => rest
+            .first()
+            .is_some_and(|b| b".,;:?!=<>+-*/%&|^)]}[".contains(b)),
+        // Reserved words, so never a type or a parameter.
+        word => [&b"is"[..], b"as", b"switch", b"in"].contains(&word),
+    }
+}
+
 /// Whether `node` closes the callee of a call: an identifier or the `>` of
 /// type arguments. Keywords (`if`, `while`, the `var` of a deconstruction)
 /// are tokens of their own kinds.
@@ -85,14 +124,38 @@ fn ends_callee(node: Node<'_>, source: &[u8]) -> bool {
                 .is_some_and(|p| p.kind() == "type_argument_list"))
 }
 
-/// The rewritten text, or `None` when `tree` (of `source`) holds neither form.
+/// Whether `tokens[i..]` starts with an `allows ref struct` that ends a
+/// constraint list. Only a declaration body or another `where` can follow it.
+fn allows_ref_struct(tokens: &[Node<'_>], i: usize, source: &[u8]) -> bool {
+    let &[allows, r#ref, r#struct, after, ..] = &tokens[i..] else {
+        return false;
+    };
+    source[allows.start_byte()..].starts_with(ALLOWS)
+        && &source[r#ref.byte_range()] == b"ref"
+        && &source[r#struct.byte_range()] == b"struct"
+        && r#struct.end_byte() == allows.start_byte() + ALLOWS.len()
+        && ["{", ";", "=>", "where"]
+            .iter()
+            .any(|t| &source[after.byte_range()] == t.as_bytes())
+}
+
+/// The rewritten text, or `None` when `tree` (of `source`) holds none of the
+/// forms.
 pub(crate) fn rewrite(root: Node<'_>, source: &str) -> Option<String> {
     let bytes = source.as_bytes();
     let tokens = leaves(root);
     let mut edits: Vec<(usize, &'static [u8])> = Vec::new();
     let mut open: Vec<usize> = Vec::new();
+    // Whether the token is in the constraint list of a `where T : ...`.
+    let mut constraints = false;
     for (i, &token) in tokens.iter().enumerate() {
         let next = tokens.get(i + 1).copied();
+        let text = &bytes[token.byte_range()];
+        match text {
+            b":" if i >= 2 && &bytes[tokens[i - 2].byte_range()] == b"where" => constraints = true,
+            b"{" | b";" | b"=>" | b"where" => constraints = false,
+            _ => {}
+        }
         if is(token, bytes, "(") {
             open.push(i);
         } else if is(token, bytes, ")") {
@@ -106,10 +169,18 @@ pub(crate) fn rewrite(root: Node<'_>, source: &str) -> Option<String> {
                 edits.push((tokens[start].start_byte(), b"["));
                 edits.push((token.start_byte(), b"]"));
             }
-        } else if &bytes[token.byte_range()] == b"and"
+        } else if text == b"and"
             && next.is_some_and(|n| NOT_A_PATTERN.iter().any(|t| is(n, bytes, t)))
         {
             edits.push((token.start_byte(), b"an_"));
+        } else if text == b"async" && async_is_name(bytes, token.end_byte()) {
+            edits.push((token.start_byte(), b"asyn_"));
+        } else if constraints
+            && i > 0
+            && (is(tokens[i - 1], bytes, ":") || is(tokens[i - 1], bytes, ","))
+            && allows_ref_struct(&tokens, i, bytes)
+        {
+            edits.push((token.start_byte(), ALLOWS_NAME));
         }
     }
     if edits.is_empty() {
@@ -194,6 +265,130 @@ mod tests {
             rewrite(parse(text).root_node(), text).as_deref(),
             Some("class C { void M(object o) { return o is string an_ } }")
         );
+    }
+
+    #[test]
+    fn async_before_a_token_the_modifier_cannot_precede_becomes_an_identifier() {
+        for (text, expected) in [
+            ("await async.X();", "await asyn_.X();"),
+            (
+                "var x = (await async.X(o => o > 1)).Id;",
+                "var x = (await asyn_.X(o => o > 1)).Id;",
+            ),
+            ("F(() => async.X());", "F(() => asyn_.X());"),
+            ("F(() => async);", "F(() => asyn_);"),
+            ("F(async => 1);", "F(asyn_ => 1);"),
+            // The modifier before it is kept.
+            (
+                "F(async async => await async);",
+                "F(async asyn_ => await asyn_);",
+            ),
+            ("async = 1;", "asyn_ = 1;"),
+            ("async ??= 1;", "asyn_ ??= 1;"),
+            ("async += 1;", "asyn_ += 1;"),
+            ("async >>>= 1;", "asyn_ >>>= 1;"),
+            ("return async;", "return asyn_;"),
+            (
+                "if (!async && async || x) F(async, 1);",
+                "if (!asyn_ && asyn_ || x) F(asyn_, 1);",
+            ),
+            ("F(async: true);", "F(asyn_: true);"),
+            (
+                "F(async ? 1 : 2, async?.Y, async!.Y, async ?? z);",
+                "F(asyn_ ? 1 : 2, asyn_?.Y, asyn_!.Y, asyn_ ?? z);",
+            ),
+            (
+                "F(async[0], async++, async is 1, async as T);",
+                "F(asyn_[0], asyn_++, asyn_ is 1, asyn_ as T);",
+            ),
+            (
+                "F(async >= 1, async + 1, async * 2, async >> 1);",
+                "F(asyn_ >= 1, asyn_ + 1, asyn_ * 2, asyn_ >> 1);",
+            ),
+            ("if (async < 1) { }", "if (asyn_ < 1) { }"),
+            (
+                "var x = async /* c */ switch { 1 => 2 };",
+                "var x = asyn_ /* c */ switch { 1 => 2 };",
+            ),
+            (
+                "var x = async // (c)\n /**/ .Y;",
+                "var x = asyn_ // (c)\n /**/ .Y;",
+            ),
+        ] {
+            let wrap = |body: &str| format!("class C {{ async Task M() {{ {body} }} }}");
+            assert_eq!(fixed(&wrap(text)), Some(wrap(expected)));
+        }
+    }
+
+    #[test]
+    fn the_async_modifier_is_kept() {
+        for member in [
+            "async void M() { }",
+            "async static Task<int> M() => 1;",
+            "async (int, int) M() => x;",
+            "public async partial Task M();",
+            "void M() { F(async () => 1, async (x) => x, async x => x, async static x => x); }",
+            "void M() { F(async delegate { }, async delegate (int x) { }, async int (x) => x); }",
+            "void M() { async Task L() { } }",
+            // Starts like a lambda, so it is not told apart.
+            "void M() { async(1); }",
+            // The same modifiers with a comment before the word that follows.
+            "async /* . */ void M() { }",
+            "async // .\n void M() { }",
+            "async isolated M() { } async @is M() { }",
+            // Not a token.
+            "string M() => \"async.X\" + $\"async.{x}async\"; // async.X",
+        ] {
+            let text = format!("class C {{ {member} int }}");
+            let tree = parse(&text);
+            assert!(tree.root_node().has_error());
+            assert_eq!(rewrite(tree.root_node(), &text), None, "{text}");
+        }
+    }
+
+    #[test]
+    fn allows_ref_struct_becomes_a_type_constraint() {
+        for text in [
+            "class C { void M<T>(ref T s) where T : I, allows ref struct => F(); }",
+            "class C { void M<T>(ref T s) where T : new(), allows ref struct { } }",
+            "class C { void M() { void L<T>(T t) where T : allows ref struct { } } }",
+            "class C<T, U> where T : struct, I<int, T>, allows ref struct where U : allows ref struct { }",
+            "delegate void D<T>(T x) where T : allows ref struct;",
+            "interface I<T> where T : allows ref struct { void F(); }",
+            "class C { abstract void M<T>() where T : A::B, allows ref struct /* c */ ; }",
+        ] {
+            let expected = text.replace("allows ref struct", "allows_ref_struct");
+            assert_eq!(fixed(text), Some(expected));
+        }
+    }
+
+    #[test]
+    fn allows_outside_a_constraint_list_is_left_alone() {
+        for text in [
+            // Ordinary names, next to a `ref struct` or a `ref` argument.
+            "class C { int allows; } ref struct S { } class {",
+            "class C { void M(int allows) { F(allows, ref allows); } int }",
+            "class C<T> where T : allows { } ref struct S { } class {",
+            // Not a constraint list, or not the end of one.
+            "class C : allows ref struct { }",
+            "class C { void M() { F(x, allows ref struct); } }",
+            "class C<T> where T : allows ref struct, I { }",
+            "class C<T> where T : I allows ref struct { }",
+            // Incomplete or longer words.
+            "class C<T> where T : allows ref { }",
+            "class C<T> where T : allows ref structs { }",
+            "class C<T> where T : allows ref struct",
+            // One token would not fingerprint like the three as written.
+            "class C<T> where T : allows  ref struct { }",
+            "class C<T> where T : allows ref\n struct { }",
+            "class C<T> where T : allows /**/ ref struct { }",
+            // Not a token.
+            "class C { string s = \"where T : allows ref struct {\"; int }",
+        ] {
+            let tree = parse(text);
+            assert!(tree.root_node().has_error(), "{text}");
+            assert_eq!(rewrite(tree.root_node(), text), None, "{text}");
+        }
     }
 
     #[test]

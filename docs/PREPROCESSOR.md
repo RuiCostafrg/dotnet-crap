@@ -170,11 +170,11 @@ such check, because the fallback blanks every directive line it reads as code.
   program that is not a file-based app, where the compiler rejects them.
   A file that fails to parse for another reason can therefore be scored
   through the fallback although the compiler would not build it.
-- Two grammar gaps that no directive causes are rewritten in place; see
+- Four grammar gaps that no directive causes are rewritten in place; see
   [Grammar gaps](#grammar-gaps). Other gaps, such as an assignment to a
-  ref-returning call with no arguments (`R() = v;`) or a C# 13
-  `allows ref struct` constraint, and non-UTF-8 sources are not addressed;
-  those files still fail.
+  ref-returning call with no arguments (`R() = v;`), a call of something named
+  `async` (`async(x)`) or an `allows ref struct` not written with single
+  spaces, and non-UTF-8 sources are not addressed; those files still fail.
 - While a file is resolved, its decoded and resolved texts are both held, so
   that file briefly uses twice its text.
 
@@ -194,20 +194,29 @@ release that keeps these results.
 
 ## Grammar gaps
 
-Two valid C# forms are syntax errors in the pinned grammar:
+Four valid C# forms are syntax errors in the pinned grammar:
 
 - an assignment to a ref-returning call, such as `Unsafe.Add(ref x, i) = v;`
   or `|=` (the grammar's assignment target has no invocation;
   [tree-sitter-c-sharp#484](https://github.com/tree-sitter/tree-sitter-c-sharp/issues/484));
 - `and` as a pattern designation, such as `o is Foo and ? and.X : y`, which
-  the grammar reads as the start of an `and` pattern.
+  the grammar reads as the start of an `and` pattern;
+- `async` as a name at the start of an expression, such as
+  `await async.CountAsync()` or `return async;`, which the grammar reads as the
+  modifier;
+- the C# 13 `allows ref struct` anti-constraint, such as
+  `where T : IFoo, allows ref struct`.
 
 A file that does not parse is rewritten in place before it is reported: the
 argument parentheses of a call directly followed by an assignment operator
 become brackets, so the target is an element access, and an `and` directly
 followed by a token that cannot start a pattern (`)`, `]`, `}`, `;`, `,`,
-`&&`, `||`, `?`, `??`, `=>`, `:`, `==`, `!=`) becomes `an_`. Strings, character
-literals and comments are not rewritten. The rewrite keeps every byte offset
+`&&`, `||`, `?`, `??`, `=>`, `:`, `==`, `!=`) becomes `an_`. An `async` that the
+modifier cannot be, because an operator, a closing bracket, `.`, `,`, `;`, `:`,
+`[`, `is`, `as`, `switch` or `in` follows it, becomes `asyn_`. An
+`allows ref struct` that ends the constraint list of a `where` clause becomes
+the type name `allows_ref_struct`. String and character literals and comments
+are not rewritten. The rewrite keeps every byte offset
 and line, adds and removes no decision point, and is used only when the
 rewritten text parses without errors.
 
@@ -221,8 +230,17 @@ The attempts run in this order, and the first error-free tree is scored:
 
 The rewritten tree is scored against the text before rewriting, so callable
 names, signatures and baseline fingerprints read the tokens as written, as
-they will once the grammar accepts these forms. A call with no arguments has
-no same-length element access and is left alone.
+they will once the grammar accepts these forms.
+
+Three related forms are left alone, so a file that has one still fails:
+
+- an assignment to a call with no arguments (`R() = v;`), which has no
+  same-length element access;
+- `async` followed by `(`, because `async(x)` starts like the lambda
+  `async (x) => ...`;
+- an `allows ref struct` with other spacing, a line break or a comment between
+  its words. It is scored as one token, which has the fingerprint of the three
+  words only when single spaces separate them.
 
 On CsvHelper's `src` folder, the rewrite parses the last nine files the pinned
 grammar rejected (219 more callables, 247 with `--define NET`). On the other
@@ -230,3 +248,10 @@ four evaluated projects, no callable, complexity or fingerprint changed. For
 the 143 recovered callables that contain no conditional directive and that
 upstream's development branch (`c2b15e9`, which accepts ref-return
 assignment) can parse, both give the same complexity.
+
+The `async` and `allows ref struct` rewrites parse CsvHelper's last two failing
+files, `tests/CsvHelper.Linq.Tests/AsyncTests.cs` and
+`bench/CsvHelper.Benchmarks/DataGenerator.cs` (79 more callables, with and
+without `--define NET`). Nothing else changed in the five projects. The 79 have
+the same lines and complexities when the two files are edited by hand to avoid
+both forms and scanned without the rewrites.

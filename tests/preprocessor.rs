@@ -219,6 +219,59 @@ fn grammar_gaps_are_rewritten_and_scored_as_written() {
 }
 
 #[test]
+fn allows_ref_struct_and_async_names_are_scored_as_written() {
+    // Two more valid forms the grammar rejects, from CsvHelper's
+    // DataGenerator.cs and AsyncTests.cs, next to code that looks like them.
+    let text = r#"ref struct S { }
+interface ISource { int Get(int i); }
+class C
+{
+    public static int Create<T>(ref T s, int allows) where T : ISource, allows ref struct => s.Get(0) > 0 ? 1 : 2;
+    async Task<int> Count(Query query)
+    {
+        var async = query.Async();
+        await Run(() => async.Single());
+        Run(async () => await async.First(async o => await o.Ok() && o.Id > 1));
+        return async != null && (await async.Any()) ? 1 : 0;
+    }
+}
+"#;
+    let dir = tree(&[("C.cs", text)]);
+    let expected = [
+        (5, "Create", 2),
+        (6, "Count", 3),
+        (9, "lambda_expression", 1),
+        (10, "lambda_expression", 1),
+        (10, "lambda_expression", 2),
+    ];
+    let expected = expected.map(|(line, name, n)| (line, name.to_owned(), n));
+    assert_eq!(callables(dir.path(), &[]), expected);
+    // Reports and baselines read the text as written: the rewritten names
+    // give other signatures and fingerprints, and layout gives the same ones.
+    let identities = |text: &str| -> Vec<(String, String)> {
+        let dir = tree(&[("C.cs", text)]);
+        let result = scan(&options(dir.path(), &[])).unwrap();
+        baseline::Baseline::from_items(&result.report().functions, 0.0)
+            .entries
+            .into_iter()
+            .map(|e| (e.signature, e.fingerprint))
+            .collect()
+    };
+    let as_written = identities(text);
+    assert_eq!(
+        as_written,
+        identities(&text.replace("ISource, allows", "ISource,\n  allows"))
+    );
+    let renamed = text
+        .replace("allows ref struct", "allows_ref_struct")
+        .replace("async.", "asyn_.");
+    let as_rewritten = identities(&renamed);
+    assert_eq!(as_written.len(), as_rewritten.len());
+    assert_ne!(as_written[0], as_rewritten[0]);
+    assert_ne!(as_written[2], as_rewritten[2]);
+}
+
+#[test]
 fn grammar_gaps_combine_with_conditional_compilation() {
     // Needs both the conditional resolved and the target rewritten.
     let text = "class C\n{\n    int G(int[] a)\n#if X\n    { Unsafe.Add(ref a[0], 1) = 2; return a[0] > 0 ? 1 : 0; }\n#else\n    ;\n#endif\n}\n";
@@ -250,6 +303,10 @@ fn unresolvable_files_keep_the_original_syntax_error() {
         // Nothing to resolve or rewrite: a grammar limitation (assignment to a
         // ref-returning call without arguments).
         "class C { void M() { R() = 1; } }\n",
+        // Limitations of the same kind: a call that starts like a lambda, and
+        // a constraint that is not written with single spaces.
+        "class C { void M() { async(1); } }\n",
+        "class C<T> where T : allows  ref struct { }\n",
     ] {
         let dir = tree(&[("Bad.cs", text)]);
         for defines in [&[][..], &["X"]] {
