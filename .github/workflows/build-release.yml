@@ -132,7 +132,8 @@ jobs:
         run: |
           mkdir smoke
           if [[ "$TARGET" == *windows* ]]; then
-            unzip -q "target/distrib/dotnet-crap-$TARGET.zip" -d smoke
+            # Windows' own tar reads zip files; the runner image has no unzip.
+            "$SYSTEMROOT/System32/tar.exe" -xf "target/distrib/dotnet-crap-$TARGET.zip" -C smoke
             exe=$(find smoke -type f -name dotnet-crap.exe)
           else
             tar -xJf "target/distrib/dotnet-crap-$TARGET.tar.xz" -C smoke
