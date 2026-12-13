@@ -135,10 +135,16 @@ complexity, callable location, SARIF fingerprint or baseline (body)
 fingerprint changed. The pinned grammar also parses `RecordParser.cs`, so
 CsvHelper has one fewer unparsed file.
 
-Since 2.3.0, files that still fail are rewritten in place for the two remaining
-gaps ([Grammar gaps](PREPROCESSOR.md#grammar-gaps)). The same scan-only
+Since 2.3.0, files that still fail are rewritten in place for two
+remaining gaps ([Grammar gaps](PREPROCESSOR.md#grammar-gaps)). The same scan-only
 comparison of 2.2.0 against 2.3.0 shows every file in CsvHelper's `src` parsing
 (219 more callables) and nothing else changed in the five projects.
+
+Two files outside `src` still failed in 2.3.0: `AsyncTests.cs` names a variable
+`async`, and the benchmark `DataGenerator.cs` has an `allows ref struct`
+constraint. Since 2.4.0 both are rewritten too, so all of CsvHelper parses. The
+same comparison of 2.3.0 against 2.4.0 adds their 79 callables and changes
+nothing else.
 
 ### Integration friction
 

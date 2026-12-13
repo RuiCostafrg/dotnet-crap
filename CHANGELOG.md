@@ -1,5 +1,16 @@
 # Changelog
 
+## [2.4.0](https://github.com/RuiCostafrg/dotnet-crap/releases/tag/v2.4.0)
+
+- Score files that use two more valid C# forms the grammar rejects: `async` as
+  a name (`await async.CountAsync()`) and the C# 13 `allows ref struct`
+  anti-constraint. As in 2.3.0, they are rewritten in place only in a file that
+  does not parse, and names, signatures and baseline fingerprints read the text
+  as written. All of CsvHelper, tests and benchmarks included, now parses;
+  nothing else changed in the evaluated projects. A call of something named
+  `async` (`async(x)`) and an `allows ref struct` not written with single
+  spaces still fail. See [Grammar gaps](docs/PREPROCESSOR.md#grammar-gaps).
+
 ## [2.3.0](https://github.com/RuiCostafrg/dotnet-crap/releases/tag/v2.3.0)
 
 - Score files that use two valid C# forms the grammar rejects: an assignment
