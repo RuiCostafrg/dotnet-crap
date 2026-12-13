@@ -1,5 +1,28 @@
 # Changelog
 
+## [2.3.0](https://github.com/RuiCostafrg/dotnet-crap/releases/tag/v2.3.0)
+
+- Score files that use two valid C# forms the grammar rejects: an assignment
+  to a ref-returning call (`Unsafe.Add(ref x, i) = v;`) and `and` used as a
+  pattern designation (`o is Foo and ? and.X : y`). A file that does not parse
+  is rewritten in place for them, keeping every line, column and decision
+  point, and scored when the rewrite parses. Names, signatures and baseline
+  fingerprints read the text as written. All of CsvHelper's `src` files now
+  parse; nothing changed in the other evaluated projects. See
+  [Grammar gaps](docs/PREPROCESSOR.md#grammar-gaps).
+
+## [2.2.0](https://github.com/RuiCostafrg/dotnet-crap/releases/tag/v2.2.0)
+
+- Pin the Tree-sitter C# grammar to upstream commit `e3971fc`, 12 commits
+  after the 0.24.0 release, because no newer version is published. `with`,
+  `partial` and `required` now parse as identifiers, for example
+  `var partial = ...;`, so they no longer make a file fail to parse.
+  On the evaluated projects no existing complexity, callable location or SARIF
+  fingerprint changed. CsvHelper's `RecordParser.cs` now parses; its other
+  unparsed files hit remaining grammar gaps, so a full CsvHelper scan still
+  needs `--skip-unparsed` or `--partial-unparsed`. See
+  [Grammar pin](docs/PREPROCESSOR.md#grammar-pin).
+
 ## [2.1.0](https://github.com/RuiCostafrg/dotnet-crap/releases/tag/v2.1.0)
 
 - Add `collect --reports-dir DIR` to keep the validated Cobertura reports for

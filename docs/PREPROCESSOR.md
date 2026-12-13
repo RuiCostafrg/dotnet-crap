@@ -1,7 +1,8 @@
 # Conditional compilation fallback
 
 `dotnet-crap` reads C# as written, with the Tree-sitter C# grammar
-(`tree-sitter-c-sharp` 0.24.x). The grammar accepts preprocessor directives
+(`tree-sitter-c-sharp` 0.24.0 plus unreleased upstream fixes; see
+[Grammar pin](#grammar-pin)). The grammar accepts preprocessor directives
 only around whole members or statements, so some valid C# fails to parse:
 
 1. An `#if` that splits a declaration or statement, such as a method header
@@ -113,7 +114,7 @@ grammar 0.23.5 allowed it, so a file whose `#if` groups surround whole
 members, statements or expressions is still scored as written, both branches
 included. The table lives in `src/placement.rs`; it was derived mechanically
 from 0.23.5's `node-types.json` (supertypes expanded) and checked against
-0.24.0, whose extra placements are the ones that trigger the fallback:
+0.24.0 and the pinned upstream commit, which derive identical tables. Their extra placements are the ones that trigger the fallback:
 
 - `#if` directly inside a method, constructor, destructor, operator,
   conversion operator, accessor or local function (a header followed by a body
@@ -169,7 +170,63 @@ such check, because the fallback blanks every directive line it reads as code.
   program that is not a file-based app, where the compiler rejects them.
   A file that fails to parse for another reason can therefore be scored
   through the fallback although the compiler would not build it.
-- Contextual keywords used as identifiers (`var with = ...`) and non-UTF-8
-  sources are not addressed; those files still fail.
+- Two grammar gaps that no directive causes are rewritten in place; see
+  [Grammar gaps](#grammar-gaps). Other gaps, such as an assignment to a
+  ref-returning call with no arguments (`R() = v;`) or a C# 13
+  `allows ref struct` constraint, and non-UTF-8 sources are not addressed;
+  those files still fail.
 - While a file is resolved, its decoded and resolved texts are both held, so
   that file briefly uses twice its text.
+
+## Grammar pin
+
+The grammar is pinned to upstream commit
+[`e3971fc`](https://github.com/tree-sitter/tree-sitter-c-sharp/commit/e3971fcb53bf5573a7e0d4ff6db46d2a77a4bf71),
+12 commits after the 0.24.0 release, because no later version has been
+published. Those commits let `with`, `partial` and `required` be identifiers
+and fix some generic-name, conditional-access and `out` declaration parses.
+On the five evaluated projects (GuardClauses, CsvHelper, eShopOnWeb,
+CleanArchitecture and Dapper), scanned with and without `--define NET`, the
+pin changed no existing complexity, callable location, SARIF fingerprint or
+baseline (body) fingerprint.
+CsvHelper's `RecordParser.cs` now parses. The pin moves to the next published
+release that keeps these results.
+
+## Grammar gaps
+
+Two valid C# forms are syntax errors in the pinned grammar:
+
+- an assignment to a ref-returning call, such as `Unsafe.Add(ref x, i) = v;`
+  or `|=` (the grammar's assignment target has no invocation;
+  [tree-sitter-c-sharp#484](https://github.com/tree-sitter/tree-sitter-c-sharp/issues/484));
+- `and` as a pattern designation, such as `o is Foo and ? and.X : y`, which
+  the grammar reads as the start of an `and` pattern.
+
+A file that does not parse is rewritten in place before it is reported: the
+argument parentheses of a call directly followed by an assignment operator
+become brackets, so the target is an element access, and an `and` directly
+followed by a token that cannot start a pattern (`)`, `]`, `}`, `;`, `,`,
+`&&`, `||`, `?`, `??`, `=>`, `:`, `==`, `!=`) becomes `an_`. Strings, character
+literals and comments are not rewritten. The rewrite keeps every byte offset
+and line, adds and removes no decision point, and is used only when the
+rewritten text parses without errors.
+
+The attempts run in this order, and the first error-free tree is scored:
+
+1. the text as written, rewritten (and subject to the same
+   [directive placement](#directive-placement) check as any text as written),
+   so its `#if` branches are scored as written;
+2. the text with conditional compilation resolved;
+3. the resolved text, rewritten.
+
+The rewritten tree is scored against the text before rewriting, so callable
+names, signatures and baseline fingerprints read the tokens as written, as
+they will once the grammar accepts these forms. A call with no arguments has
+no same-length element access and is left alone.
+
+On CsvHelper's `src` folder, the rewrite parses the last nine files the pinned
+grammar rejected (219 more callables, 247 with `--define NET`). On the other
+four evaluated projects, no callable, complexity or fingerprint changed. For
+the 143 recovered callables that contain no conditional directive and that
+upstream's development branch (`c2b15e9`, which accepts ref-return
+assignment) can parse, both give the same complexity.
