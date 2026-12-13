@@ -51,6 +51,15 @@ A flag or config key scheduled for removal keeps working, with a warning on
 standard error, for at least one minor release before the next major release
 removes it.
 
+### Deprecated platforms
+
+Windows is deprecated since 2.4.0; Linux and macOS are the supported platforms.
+The NuGet tool keeps its `win-x64` binary for the rest of 2.x and the next major
+release removes it. Until then each release builds that binary and scans one
+fixture with it, but the test suite no longer runs on Windows and Windows-only
+bugs may not be fixed. On Windows, run the tool under WSL or in a Linux
+container.
+
 ## Schemas
 
 The machine formats have [JSON Schema](https://json-schema.org/) (draft 2020-12)

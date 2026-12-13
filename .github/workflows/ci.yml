@@ -38,16 +38,16 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          # Windows is deprecated (docs/COMPATIBILITY.md): its binary is only built
+          # and smoke-tested, in build-release.yml.
           # Keep existing required-check identities while moving their runners.
           - { os: ubuntu-26.04, rid: linux-x64, executable: dotnet-crap, major: 10, check: 'dotnet-e2e (ubuntu-24.04, linux-x64, dotnet-crap)' }
           # The required macOS check runs on macos-15, whose hosted pool is larger;
           # macos-26 jobs were repeatedly cancelled unstarted for lack of runners.
           # The .NET 11 entry below keeps macos-26 covered on every PR.
           - { os: macos-15, rid: osx-arm64, executable: dotnet-crap, major: 10, check: 'dotnet-e2e (macos-15, osx-arm64, dotnet-crap)' }
-          - { os: windows-latest, rid: win-x64, executable: dotnet-crap.exe, major: 10, check: 'dotnet-e2e (windows-latest, win-x64, dotnet-crap.exe)' }
           - { os: ubuntu-26.04, rid: linux-x64, executable: dotnet-crap, major: 11, check: 'dotnet-e2e (ubuntu-26.04, .NET 11)' }
           - { os: macos-26, rid: osx-arm64, executable: dotnet-crap, major: 11, check: 'dotnet-e2e (macos-26, .NET 11)' }
-          - { os: windows-latest, rid: win-x64, executable: dotnet-crap.exe, major: 11, check: 'dotnet-e2e (windows-latest, .NET 11)' }
     runs-on: ${{ matrix.os }}
     defaults:
       run:
@@ -75,7 +75,6 @@ jobs:
       - name: Launcher process and permission contracts
         run: dotnet run --project packaging/tests/DotnetCrapLauncher.Tests -c Release
       - name: Installer and immutable-publication contracts
-        if: runner.os != 'Windows'
         run: |
           bash scripts/test-install-action.sh
           bash scripts/test-release-publish.sh

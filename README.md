@@ -12,7 +12,8 @@ new violations.
 ## Install
 
 The published 2.3.0 [NuGet tool](https://www.nuget.org/packages/dotnet-crap) runs on .NET 10
-and .NET 11. It supports macOS and Linux on x64 and ARM64, plus Windows x64.
+and .NET 11. It supports macOS and Linux on x64 and ARM64, plus Windows x64
+([deprecated](docs/COMPATIBILITY.md#deprecated-platforms)).
 
 ```sh
 dotnet tool install --global dotnet-crap --version 2.3.0

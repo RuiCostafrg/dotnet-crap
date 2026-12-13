@@ -86,8 +86,8 @@ with that target, so SDK 11 driving runtime 10 cannot count as runtime 11 eviden
 The launcher keeps its `net10.0` package layout and `RollForward=Major`; the
 .NET 11 leg exercises the packed tool with no .NET 10 runtime installed.
 
-The CI runners are explicitly Ubuntu 26.04 and macOS 26 (arm64), plus the retained
-Windows jobs. Release artifact jobs retain their existing runner/toolchain pins;
+The CI runners are explicitly Ubuntu 26.04 and macOS 26 (arm64). Windows is
+[deprecated](../docs/COMPATIBILITY.md#deprecated-platforms) and has no CI test job. Release artifact jobs retain their existing runner/toolchain pins;
 this change does not alter release publication or the distribution PR.
 
 Useful practices adopted from the read-only TypeScript reference: bounded jobs,

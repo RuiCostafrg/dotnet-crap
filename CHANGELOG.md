@@ -10,6 +10,10 @@
   nothing else changed in the evaluated projects. A call of something named
   `async` (`async(x)`) and an `allows ref struct` not written with single
   spaces still fail. See [Grammar gaps](docs/PREPROCESSOR.md#grammar-gaps).
+- Deprecate Windows. The NuGet tool keeps its `win-x64` binary for the rest of
+  2.x, but it is no longer covered by the test suite, and the next major release
+  removes it. Linux and macOS are unaffected. See
+  [Deprecated platforms](docs/COMPATIBILITY.md#deprecated-platforms).
 
 ## [2.3.0](https://github.com/RuiCostafrg/dotnet-crap/releases/tag/v2.3.0)
 

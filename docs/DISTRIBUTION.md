@@ -13,7 +13,7 @@ cargo-dist 0.34.0 (`dist-workspace.toml`, installed by the checksum-pinned
 | File | Notes |
 | --- | --- |
 | `dotnet-crap-<target>.tar.xz` + `.sha256` | `aarch64-apple-darwin`, `x86_64-apple-darwin`, `{x86_64,aarch64}-unknown-linux-{gnu,musl}` |
-| `dotnet-crap-x86_64-pc-windows-msvc.zip` + `.sha256` | Only for the .NET tool's `win-x64` RID |
+| `dotnet-crap-x86_64-pc-windows-msvc.zip` + `.sha256` | Only for the .NET tool's `win-x64` RID ([deprecated](COMPATIBILITY.md#deprecated-platforms)) |
 | `dotnet-crap-installer.sh` | cargo-dist shell installer, installs to `~/.local/bin` |
 | `dotnet-crap.rb` | Homebrew formula for the tap (class `DotnetCrap`) |
 | `dotnet-crap.<version>.nupkg` + `.sha256` | .NET tool packed from the archives above |
@@ -41,8 +41,8 @@ own selection.
 | `verify-published.yml` | dispatch | Call release verification, then exercise the real shell, public tap and Action. |
 
 The .NET tool contains `linux-x64`, `linux-arm64`, `osx-x64`, `osx-arm64`
-and `win-x64`. Candidate installed-tool CI covers `linux-x64`, `osx-arm64`
-and `win-x64`; the published verifier covers all five. Building an archive
+and `win-x64`. Candidate installed-tool CI covers `linux-x64` and
+`osx-arm64`; the published verifier covers all five. Building an archive
 alone does not demonstrate installed-tool behavior. Candidate installation
 uses local artifacts and a fake `gh`; live verification uses real immutable
 release assets and provenance. See [published verification](PUBLISHED_VERIFICATION.md).
