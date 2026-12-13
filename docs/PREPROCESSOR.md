@@ -213,7 +213,7 @@ become brackets, so the target is an element access, and an `and` directly
 followed by a token that cannot start a pattern (`)`, `]`, `}`, `;`, `,`,
 `&&`, `||`, `?`, `??`, `=>`, `:`, `==`, `!=`) becomes `an_`. An `async` that the
 modifier cannot be, because an operator, a closing bracket, `.`, `,`, `;`, `:`,
-`[`, `is`, `as`, `switch` or `in` follows it, becomes `asyn_`. An
+`[`, `is`, `as`, `switch`, `in` or `with {` follows it, becomes `asyn_`. An
 `allows ref struct` that ends the constraint list of a `where` clause becomes
 the type name `allows_ref_struct`. String and character literals and comments
 are not rewritten. The rewrite keeps every byte offset

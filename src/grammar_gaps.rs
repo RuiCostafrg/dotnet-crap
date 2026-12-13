@@ -94,11 +94,13 @@ fn assignment_at(source: &[u8], at: usize) -> bool {
 fn async_is_name(source: &[u8], at: usize) -> bool {
     let mut rest = source[at..].trim_ascii_start();
     while let [b'/', kind @ (b'/' | b'*'), body @ ..] = rest {
-        let end: &[u8] = if *kind == b'/' { b"\n" } else { b"*/" };
-        let Some(i) = body.windows(end.len()).position(|w| w == end) else {
-            return false;
+        let end = if *kind == b'/' {
+            body.iter().position(|b| matches!(b, b'\r' | b'\n'))
+        } else {
+            body.windows(2).position(|w| w == b"*/").map(|i| i + 2)
         };
-        rest = body[i + end.len()..].trim_ascii_start();
+        let Some(end) = end else { return false };
+        rest = body[end..].trim_ascii_start();
     }
     let word = rest
         .iter()
@@ -108,6 +110,8 @@ fn async_is_name(source: &[u8], at: usize) -> bool {
         b"" => rest
             .first()
             .is_some_and(|b| b".,;:?!=<>+-*/%&|^)]}[".contains(b)),
+        // Only a `with` expression: a type named `with` has a name after it.
+        b"with" => rest[word..].trim_ascii_start().starts_with(b"{"),
         // Reserved words, so never a type or a parameter.
         word => [&b"is"[..], b"as", b"switch", b"in"].contains(&word),
     }
@@ -153,7 +157,7 @@ pub(crate) fn rewrite(root: Node<'_>, source: &str) -> Option<String> {
         let text = &bytes[token.byte_range()];
         match text {
             b":" if i >= 2 && &bytes[tokens[i - 2].byte_range()] == b"where" => constraints = true,
-            b"{" | b";" | b"=>" | b"where" => constraints = false,
+            b"{" | b";" | b"=>" => constraints = false,
             _ => {}
         }
         if is(token, bytes, "(") {
@@ -305,6 +309,11 @@ mod tests {
                 "F(async >= 1, async + 1, async * 2, async >> 1);",
                 "F(asyn_ >= 1, asyn_ + 1, asyn_ * 2, asyn_ >> 1);",
             ),
+            ("var x = async // (c)\r .Y;", "var x = asyn_ // (c)\r .Y;"),
+            (
+                "var x = async with { Y = 1 };",
+                "var x = asyn_ with { Y = 1 };",
+            ),
             ("if (async < 1) { }", "if (asyn_ < 1) { }"),
             (
                 "var x = async /* c */ switch { 1 => 2 };",
@@ -335,7 +344,7 @@ mod tests {
             // The same modifiers with a comment before the word that follows.
             "async /* . */ void M() { }",
             "async // .\n void M() { }",
-            "async isolated M() { } async @is M() { }",
+            "async isolated M() { } async @is M() { } async with M() { }",
             // Not a token.
             "string M() => \"async.X\" + $\"async.{x}async\"; // async.X",
         ] {
@@ -355,6 +364,8 @@ mod tests {
             "class C<T, U> where T : struct, I<int, T>, allows ref struct where U : allows ref struct { }",
             "delegate void D<T>(T x) where T : allows ref struct;",
             "interface I<T> where T : allows ref struct { void F(); }",
+            // `where` is an ordinary type name here.
+            "class C<T, U> where T : where, allows ref struct where U : I { }",
             "class C { abstract void M<T>() where T : A::B, allows ref struct /* c */ ; }",
         ] {
             let expected = text.replace("allows ref struct", "allows_ref_struct");
