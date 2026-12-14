@@ -2,6 +2,15 @@
 
 # dotnet-crap
 
+<details>
+<summary>Meet the Workshop mascot 🐾</summary>
+
+![Illustrated brindle Workshop dog, dotnet-crap mascot](docs/workshop-mascot.gif)
+
+[More project mascots at Rui’s Workshop](https://rui-dog-portfolio.joseruiacosta.chatgpt.site).
+
+</details>
+
 **Find complex C# code that tests barely cover.** `dotnet-crap` scores each
 method, accessor, or other callable using its cyclomatic complexity and line
 coverage. Run it locally to see where tests would help, or use it in CI to stop
