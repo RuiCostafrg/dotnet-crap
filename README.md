@@ -1,66 +1,77 @@
-![dotnet-crap banner](assets/readme-banner.svg)
+<img alt="Workshop dog illustration for dotnet-crap" src="docs/workshop-mascot.webp" width="640">
 
 # dotnet-crap
 
-**Find complex C# code that tests barely cover.** `dotnet-crap` scores each
-method, accessor, or other callable using its cyclomatic complexity and line
-coverage. Run it locally to see where tests would help, or use it in CI to stop
-new violations.
+**Which C# method needs another test?** Rank methods, accessors and other callables
+by how much branching logic their tests leave uncovered. Use the report to pick
+a refactor, add a missing test or block a new regression in CI.
 
-[Install](#install) · [Quick start](#quick-start) · [GitHub Actions](#github-actions) · [Performance](#performance) · [Documentation](#documentation)
+[Install](#install) · [First scan](#quick-start) · [Add coverage](#scan-with-coverage) · [GitHub Actions](#github-actions) · [Performance](#performance) · [Guides](#documentation)
 
 ## Install
 
-The published 2.3.0 [NuGet tool](https://www.nuget.org/packages/dotnet-crap) runs on .NET 10
-and .NET 11. It supports macOS and Linux on x64 and ARM64, plus Windows x64.
+Choose one route. The examples below pin **2.3.0** for reproducibility.
 
 ```sh
 dotnet tool install --global dotnet-crap --version 2.3.0
 dotnet-crap --version
 ```
 
-On macOS or Linux, install the native executable with Homebrew:
+The [NuGet tool](https://www.nuget.org/packages/dotnet-crap/2.3.0) runs on .NET
+10 or 11, on macOS and Linux (x64 or ARM64) and Windows (x64).
+
+<details>
+<summary>Prefer a native executable without Rust or .NET?</summary>
+
+On macOS or Linux, install the version currently in the Homebrew tap:
 
 ```sh
 brew install RuiCostafrg/tap/dotnet-crap
+dotnet-crap --version
 ```
 
-[GitHub Releases](https://github.com/RuiCostafrg/dotnet-crap/releases) provides
+[GitHub Releases](https://github.com/RuiCostafrg/dotnet-crap/releases) also offers
 a shell installer and native archives, including static musl builds for Linux.
-Native scans require neither Rust nor .NET. See [asset verification and an authenticated NuGet install](docs/PUBLISHED_VERIFICATION.md#install-the-authenticated-nuget-package-locally)
+The scanner doesn't need the SDK; running a `dotnet test` command still does.
+See [asset verification and authenticated NuGet installation](docs/PUBLISHED_VERIFICATION.md#install-the-authenticated-nuget-package-locally)
 and [build prerequisites](CONTRIBUTING.md).
+
+</details>
 
 ## Quick start
 
-Run this from the root of your C# repository. Omit `src` to scan the whole root.
+From your repository root, replace `src` with a source directory or leave it
+off to scan the entire root:
 
 ```sh
 dotnet-crap --root . --top 10 src
 ```
 
-A scan without coverage scores every callable as 0% covered. The CRAP formula is
-`complexity² × (1 − coverage)³ + complexity`, with coverage between 0 and 1.
-For example, a callable with complexity 4 scores 20 at 0% coverage, 6 at 50%,
-and 4 at 100%. The default threshold is 10. Scores strictly above it are violations.
+**Without coverage, every callable scores as 0% covered.** This first pass
+highlights complexity, not a measured lack of tests. [Collect coverage](#scan-with-coverage)
+before deciding which methods are under-tested.
 
-### Report formats and score gates
+### Read a score
 
-Starting in 2.0.0, choose `--format text`, `json`, `xml`, `html`, or
-`sarif`. Use `--output PATH` to save a report and `--failing-only` to list
-only callables that exceed the threshold. HTML reports are self-contained. From 2.1.0, add
-`--report FORMAT=PATH`, repeatably, to write more formats from the same scan.
+A method with complexity 4 changes priority as coverage increases:
 
-```sh
-dotnet-crap --root . --threshold 10 --failing-only --format html --output crap-report.html src
-dotnet-crap --root . --threshold 10 --fail-on-score --format json src
-# 2.1.0 or later:
-dotnet-crap --root . --format sarif --output crap.sarif --report html=crap.html --report json=crap.json src
-```
+| Measured line coverage | CRAP score | Above the default threshold of 10? |
+| --- | ---: | --- |
+| 0% | 20 | Yes |
+| 50% | 6 | No |
+| 100% | 4 | No |
 
-Score violations affect the exit code only with `--fail-on-score`. Reports
-still show violations and the full scan's policy result. `--require-coverage`
-and `--fail-on-empty` can each cause exit 1 independently. The 1.x releases
-enable the score gate by default.
+`CRAP = complexity² × (1 − coverage)³ + complexity`, with coverage from 0 to 1.
+A score equal to the threshold passes. Inspect the uncovered branches or simplify
+the method; coverage alone doesn't tell you what your tests assert.
+
+### Which tool answers your question?
+
+| Question | Tool |
+| --- | --- |
+| Which code did the tests reach? | [Coverlet](https://github.com/coverlet-coverage/coverlet) collects coverage. Its Cobertura output can feed this scanner. |
+| How complex is the control flow? | [Visual Studio code metrics](https://learn.microsoft.com/en-us/visualstudio/code-quality/code-metrics-values) reports cyclomatic complexity. |
+| Which complex methods have little coverage, and did a change make them worse? | **dotnet-crap** combines the signals per callable and compares them with a reviewed baseline. |
 
 ### Scan with coverage
 
@@ -101,6 +112,25 @@ Use `dotnet-crap --help` for all flags and
 pass, **1** for a gate failure, and **2** for an input or runtime error. The
 default report is text. Use `--format json` or `--format sarif` for automation.
 
+### Report formats and score gates
+
+Starting in 2.0.0, choose `--format text`, `json`, `xml`, `html`, or
+`sarif`. Use `--output PATH` to save a report and `--failing-only` to list
+only callables that exceed the threshold. HTML reports are self-contained. From 2.1.0, add
+`--report FORMAT=PATH`, repeatably, to write more formats from the same scan.
+
+```sh
+dotnet-crap --root . --threshold 10 --failing-only --format html --output crap-report.html src
+dotnet-crap --root . --threshold 10 --fail-on-score --format json src
+# 2.1.0 or later:
+dotnet-crap --root . --format sarif --output crap.sarif --report html=crap.html --report json=crap.json src
+```
+
+Score violations affect the exit code only with `--fail-on-score`. Reports
+still show violations and the full scan's policy result. `--require-coverage`
+and `--fail-on-empty` can each cause exit 1 independently. The 1.x releases
+enable the score gate by default.
+
 ## GitHub Actions
 
 Add this step after checkout and coverage generation. It verifies and installs
@@ -137,22 +167,34 @@ history with `fetch-depth: 0` on checkout. See [Action inputs](action.yml).
 
 ## Performance
 
-These wall times come from one Ubuntu 26.04 GitHub-hosted run on pinned C#
-projects on November 19, 2026, before v1.0.0. The scan column measures scoring
-with precollected coverage.
-Collection includes building and running the selected tests. CsvHelper skipped
-11 unparseable files in this run.
+**Scanning and running tests are separate costs.** For example, on eShopOnWeb,
+scoring 556 callables with existing coverage took 0.1 s. Building and running
+the test suite and collecting coverage took another 38.2 s.
 
-| Project | Files scored | Callables | Scan | Collect including tests |
-| --- | ---: | ---: | ---: | ---: |
-| GuardClauses | 15 | 121 | 0.03 s | 27.6 s |
-| CsvHelper | 95 | 1,204 | 0.3 s | 213.7 s |
-| eShopOnWeb | 205 | 556 | 0.1 s | 38.2 s |
-| CleanArchitecture | 72 | 151 | 0.03 s | 16.0 s |
+| Pinned project | Scan | Build, test and collect | Files / callables scored |
+| --- | ---: | ---: | ---: |
+| GuardClauses | 0.03 s | 27.6 s | 15 / 121 |
+| CsvHelper | 0.3 s | 213.7 s | 95 / 1,204 |
+| eShopOnWeb | 0.1 s | 38.2 s | 205 / 556 |
+| CleanArchitecture | 0.03 s | 16.0 s | 72 / 151 |
 
-See the [evaluation](docs/EVALUATION.md) for source revisions, memory, and
-reproduction instructions, and the [benchmark guide](docs/BENCHMARKS.md) for
-comparing two builds on the same workloads.
+These are single wall-time measurements on a shared Ubuntu 26.04 GitHub runner
+on November 19, 2026, **before v1.0.0**, not a 2.3.0 speed claim or a race
+against a coverage collector. The run used `--skip-unparsed`; CsvHelper skipped
+11 files. CleanArchitecture ran only its selected unit-test project.
+
+[Evaluation, revisions and memory](docs/EVALUATION.md) · [Original CI run](https://github.com/RuiCostafrg/dotnet-crap/actions/runs/44578188397) · [Compare two builds](docs/BENCHMARKS.md)
+
+<details>
+<summary>Meet the Workshop mascot 🐾</summary>
+
+![Illustrated brindle Workshop dog, dotnet-crap mascot](docs/workshop-mascot.gif)
+
+[View the still illustration](docs/workshop-mascot.webp).
+
+[More project mascots at Rui’s Workshop](https://rui-dog-portfolio.joseruiacosta.chatgpt.site).
+
+</details>
 
 ## Documentation
 
