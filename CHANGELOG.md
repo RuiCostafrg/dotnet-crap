@@ -1,5 +1,16 @@
 # Changelog
 
+## [2.5.0](https://github.com/RuiCostafrg/dotnet-crap/releases/tag/v2.5.0)
+
+- Add `--skip-coverage-excluded` and the config key `skip_coverage_excluded`,
+  off by default, to leave out callables marked `[ExcludeFromCodeCoverage]` or
+  declared inside a marked member or type. They no longer count against the
+  threshold or `--require-coverage`, and reports give the number left out.
+  Other callables keep their scores and baseline identities. See
+  [excluding callables by attribute](docs/CONFIG.md#excluding-callables-by-attribute).
+- Accept `$schema` in `dotnet-crap.json`, so editors can complete and check the
+  file. It is never read or fetched. Older versions reject it.
+
 ## [2.4.0](https://github.com/RuiCostafrg/dotnet-crap/releases/tag/v2.4.0)
 
 - Score files that use two more valid C# forms the grammar rejects: `async` as

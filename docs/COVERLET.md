@@ -212,6 +212,9 @@ not infer sequence points, branches, statement completeness, signatures, or
 compiler-generated callable identities. `--require-coverage` still means some
 supplied evidence for every callable. A callable without any supplied points
 retains absent coverage; a callable with only zero-hit points has coverage 0.
+Coverlet supplies no points for code marked `[ExcludeFromCodeCoverage]`, so
+`--require-coverage` fails on it unless
+[`--skip-coverage-excluded`](CONFIG.md#excluding-callables-by-attribute) is set.
 Partial class files are distinct source identities and follow the same rules.
 
 Paths must resolve exactly within the scan root. A path that resolves, directly

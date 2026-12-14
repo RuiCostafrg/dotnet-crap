@@ -969,6 +969,86 @@ fn partial_unparsed_scores_only_intact_callables() {
     );
 }
 #[test]
+fn skip_coverage_excluded_is_opt_in_and_leaves_other_callables_unchanged() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    // Measured has a covered line 4; its excluded local function and the
+    // excluded method have no coverage points, as Coverlet leaves them out.
+    let source = "class K {\n\
+         int Measured() {\n\
+         [ExcludeFromCodeCoverage] int Local(int x) { return x > 0 ? 1 : 2; }\n\
+         return Local(1);\n\
+         }\n\
+         [ExcludeFromCodeCoverage]\n\
+         int Glue(int x) { if (x > 0) return 1; if (x < -1) return 2; if (x == 9) return 3; return 0; }\n\
+         }\n";
+    fs::write(root.join("k.cs"), source).unwrap();
+    let coverage = root.join("coverage.json");
+    fs::write(
+        &coverage,
+        format!(
+            r#"{{"version":1,"files":{{"k.cs":{{"sha256":"{}","lines":{{"4":1}}}}}}}}"#,
+            hex::encode(Sha256::digest(source.as_bytes()))
+        ),
+    )
+    .unwrap();
+    let gate = |args: &[&str]| -> (Option<i32>, serde_json::Value) {
+        let mut all = vec!["--format", "json", "--coverage", coverage.to_str().unwrap()];
+        all.extend_from_slice(&["--require-coverage", "--fail-on-score", "--fail-on-empty"]);
+        all.extend_from_slice(args);
+        let out = run(root, &all);
+        let report = serde_json::from_slice(&out.stdout).unwrap_or_else(|e| panic!("{e}: {out:?}"));
+        (out.status.code(), report)
+    };
+    // By default the attribute changes nothing.
+    let (code, before) = gate(&[]);
+    assert_eq!(code, Some(1));
+    assert_eq!(before["functions"].as_array().unwrap().len(), 3);
+    assert!(before.get("coverage_excluded").is_none(), "{before}");
+    // With the option neither excluded callable fails a policy, and the one
+    // that stays keeps its record.
+    let (code, after) = gate(&["--skip-coverage-excluded"]);
+    assert_eq!(code, Some(0), "{after}");
+    assert_eq!(after["coverage_excluded"], 2);
+    assert_eq!(after["coverage_complete"], true);
+    assert_eq!(after["functions"].as_array().unwrap().len(), 1);
+    assert_eq!(after["functions"][0], before["functions"][0]);
+    assert_eq!(after["functions"][0]["name"], "Measured");
+    // From the config, and turned off again from the command line.
+    fs::write(
+        root.join("dotnet-crap.json"),
+        r#"{"$schema":"./no-such-schema.json","version":1,"skip_coverage_excluded":true}"#,
+    )
+    .unwrap();
+    assert_eq!(gate(&[]), (Some(0), after));
+    assert_eq!(gate(&["--no-skip-coverage-excluded"]), (Some(1), before));
+    // The readable formats say how many callables were left out.
+    for (format, expected) in [
+        (
+            "text",
+            "left out 2 callable(s) marked [ExcludeFromCodeCoverage]\n",
+        ),
+        ("xml", "  <coverage-excluded callables=\"2\"/>\n"),
+        (
+            "html",
+            "<p>Left out 2 callable(s) marked <code>[ExcludeFromCodeCoverage]</code>.</p>\n",
+        ),
+    ] {
+        let with = String::from_utf8(run(root, &["--format", format]).stdout).unwrap();
+        assert!(with.contains(expected), "{with}");
+        let without = run(root, &["--format", format, "--no-skip-coverage-excluded"]);
+        let without = String::from_utf8(without.stdout).unwrap();
+        assert!(!without.contains(expected), "{without}");
+    }
+    // A selection with every callable left out is empty.
+    fs::write(
+        root.join("k.cs"),
+        "[ExcludeFromCodeCoverage] class K { int M() => 1; }",
+    )
+    .unwrap();
+    assert_eq!(run(root, &["--fail-on-empty"]).status.code(), Some(1));
+}
+#[test]
 fn text_view_sorts_filters_and_limits_listing() {
     let dir = tempfile::tempdir().unwrap();
     // Complexities 1, 4 and 2 in scan order; without coverage CRAP is

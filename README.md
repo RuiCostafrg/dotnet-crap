@@ -96,6 +96,13 @@ dotnet-crap --root . --coverage coverage.json --write-baseline crap-baseline.jso
 dotnet-crap --root . --coverage coverage.json --baseline crap-baseline.json --fail-on-score src
 ```
 
+### Leave code out
+
+Use `--exclude GLOB`, or `exclude` in `dotnet-crap.json`, to leave out files such
+as tests and migrations. From 2.5.0, `--skip-coverage-excluded` also leaves out
+callables marked `[ExcludeFromCodeCoverage]`. See
+[configuration](docs/CONFIG.md#excluding-callables-by-attribute).
+
 Use `dotnet-crap --help` for all flags and
 [`dotnet-crap.json`](docs/CONFIG.md) for shared policy. Exit codes are **0** for
 pass, **1** for a gate failure, and **2** for an input or runtime error. The

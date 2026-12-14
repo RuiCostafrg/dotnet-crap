@@ -35,6 +35,7 @@
         "additionalProperties": true
       }
     },
+    "coverage_excluded": { "type": "integer", "minimum": 1, "description": "Callables left out because they, or an enclosing declaration, are marked [ExcludeFromCodeCoverage] (--skip-coverage-excluded). Absent when none." },
     "coverage_complete": { "type": "boolean", "description": "Whether every callable has coverage evidence." },
     "functions": {
       "type": "array",

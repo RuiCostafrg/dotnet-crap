@@ -46,6 +46,14 @@ pub(crate) fn xml(report: &Report, failing_only: bool) -> String {
         )
         .unwrap();
     }
+    if report.coverage_excluded > 0 {
+        writeln!(
+            output,
+            "  <coverage-excluded callables=\"{}\"/>",
+            report.coverage_excluded
+        )
+        .unwrap();
+    }
     for file in &report.skipped {
         writeln!(
             output,
@@ -124,6 +132,14 @@ pub(crate) fn html(report: &Report, failing_only: bool) -> String {
             output,
             "<p>Baseline: {} new, {} worse, {} unchanged, {} improved, {} resolved.</p>",
             b.new, b.worse, b.unchanged, b.improved, b.resolved,
+        )
+        .unwrap();
+    }
+    if report.coverage_excluded > 0 {
+        writeln!(
+            output,
+            "<p>Left out {} callable(s) marked <code>[ExcludeFromCodeCoverage]</code>.</p>",
+            report.coverage_excluded
         )
         .unwrap();
     }
