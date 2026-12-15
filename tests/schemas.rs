@@ -130,6 +130,20 @@ fn real_json_reports_validate() {
     assert_valid(&report, &value, "skipped report");
     assert!(!value["skipped_files"].as_array().unwrap().is_empty());
 
+    // Callables left out by attribute.
+    let excluded = accuracy_copy();
+    fs::write(
+        excluded.path().join("Glue.cs"),
+        "class G { [ExcludeFromCodeCoverage] int M() => 1; }",
+    )
+    .unwrap();
+    let value = stdout_json(&run(
+        excluded.path(),
+        &["--format", "json", "--skip-coverage-excluded"],
+    ));
+    assert_valid(&report, &value, "coverage-excluded report");
+    assert_eq!(value["coverage_excluded"], 1);
+
     // Partially scored files.
     let partial = accuracy_copy();
     fs::write(
@@ -295,6 +309,9 @@ fn config_schema_agrees_with_the_loader() {
                    "fail_on_empty": true, "skip_unparsed": true, "partial_unparsed": true, "defines": ["A"],
                    "baseline": "b.json"}),
             json!({"version": 1, "threshold": null, "baseline": null}),
+            json!({"$schema": "https://example.invalid/config.json", "version": 1,
+                   "skip_coverage_excluded": true}),
+            json!({"$schema": null, "version": 1, "skip_coverage_excluded": null}),
         ],
         &[
             json!({}),
@@ -307,6 +324,9 @@ fn config_schema_agrees_with_the_loader() {
             json!({"version": 1, "include": [1]}),
             json!({"version": 1, "require_coverage": "yes"}),
             json!({"version": 1, "baseline": 3}),
+            json!({"$schema": 1, "version": 1}),
+            json!({"$schema": "x"}),
+            json!({"version": 1, "skip_coverage_excluded": "yes"}),
             json!([]),
         ],
     );

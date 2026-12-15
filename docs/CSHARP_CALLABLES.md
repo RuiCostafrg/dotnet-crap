@@ -94,6 +94,9 @@ These forms have no implementation and produce no record:
   only such accessors, such as `int this[long i] { get; set; }`.
 - Abstract property and indexer declarations.
 
+With `--skip-coverage-excluded`, callables marked `[ExcludeFromCodeCoverage]` are
+also left out; see [excluding callables by attribute](CONFIG.md#excluding-callables-by-attribute).
+
 ## Explicit limits
 
 - No overload resolution, type-binding, or semantic compilation. Names reflect

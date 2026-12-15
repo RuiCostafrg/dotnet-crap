@@ -30,6 +30,8 @@ mod analysis;
 pub mod baseline;
 /// Files changed since a Git revision.
 mod changed;
+/// Callables marked `[ExcludeFromCodeCoverage]`.
+mod coverage_exclusion;
 /// Native coverage schema, reading and validation.
 mod evidence;
 // Same-length rewrites for valid C# the pinned grammar rejects.
@@ -91,6 +93,11 @@ pub struct ScanOptions {
     /// `Report::partial` with the number of callables left unscored. Takes
     /// precedence over `skip_unparsed`. Defaults to `false`.
     pub partial_unparsed: bool,
+    /// Leave out every callable that is marked `[ExcludeFromCodeCoverage]` or
+    /// declared inside a marked member or type. Only the attribute's name in
+    /// the same file is read. Left-out callables affect no policy and are
+    /// counted in `Report::coverage_excluded`. Defaults to `false`.
+    pub skip_coverage_excluded: bool,
     /// Honor `.gitignore` and `.ignore` files at the root and below while
     /// walking directories. Files named explicitly in `paths` are still
     /// selected. Defaults to `true`; `false` disables ignore files entirely.
@@ -128,6 +135,7 @@ impl Default for ScanOptions {
             defines: Vec::new(),
             skip_unparsed: false,
             partial_unparsed: false,
+            skip_coverage_excluded: false,
             respect_ignore_files: true,
             include: Vec::new(),
             exclude: Vec::new(),
@@ -323,6 +331,8 @@ struct FileScan {
     skipped: Option<SkippedFile>,
     /// Set when the file did not parse and only its intact callables were scored.
     partial: Option<PartialFile>,
+    /// Callables left out because of `[ExcludeFromCodeCoverage]`.
+    coverage_excluded: usize,
 }
 
 /// Shared [`scan`] body; with `want_sources`, also returns facts for each
@@ -406,6 +416,7 @@ fn scan_impl(
         want_lines: want_sources,
         skip_unparsed: args.skip_unparsed,
         partial_unparsed: args.partial_unparsed,
+        skip_coverage_excluded: args.skip_coverage_excluded,
         budget,
     };
     let scanned = par::ordered_map(
@@ -418,12 +429,14 @@ fn scan_impl(
     let mut items = Vec::new();
     let mut skipped = Vec::new();
     let mut partial = Vec::new();
+    let mut coverage_excluded = 0;
     let mut source_hashes = Vec::with_capacity(scanned.len());
     let mut sources = Vec::new();
     for mut file in scanned {
         items.append(&mut file.items);
         skipped.extend(file.skipped.take());
         partial.extend(file.partial.take());
+        coverage_excluded += file.coverage_excluded;
         if want_sources {
             sources.push(ScannedSource {
                 path: file.path.clone(),
@@ -476,6 +489,7 @@ fn scan_impl(
         files_scanned: files.len(),
         skipped,
         partial,
+        coverage_excluded,
         coverage_complete,
         functions: items,
         failed: false,
@@ -556,6 +570,7 @@ struct FileContext<'a> {
     want_lines: bool,
     skip_unparsed: bool,
     partial_unparsed: bool,
+    skip_coverage_excluded: bool,
     budget: &'a par::ByteBudget,
 }
 
@@ -654,6 +669,7 @@ impl FileContext<'_> {
                             message: format!("invalid C# syntax in {relative}"),
                         }),
                         partial: None,
+                        coverage_excluded: 0,
                     });
                 }
                 None => fail!(Syntax, "invalid C# syntax in {relative}"),
@@ -698,6 +714,11 @@ impl FileContext<'_> {
                 unscored,
             }
         });
+        let coverage_excluded = if self.skip_coverage_excluded {
+            coverage_exclusion::drop_marked(tree.root_node(), &source, &mut items)
+        } else {
+            0
+        };
         Ok(FileScan {
             path: path.to_path_buf(),
             hash,
@@ -705,6 +726,7 @@ impl FileContext<'_> {
             items,
             skipped: None,
             partial,
+            coverage_excluded,
         })
     }
 

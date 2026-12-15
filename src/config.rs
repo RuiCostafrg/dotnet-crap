@@ -16,6 +16,9 @@ const SUPPORTED_VERSION: i64 = 1;
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
+    /// Location of the JSON Schema, for editors. It is never read or fetched.
+    #[serde(rename = "$schema")]
+    pub schema: Option<String>,
     /// Schema version; must be 1.
     pub version: i64,
     /// Scores strictly greater than this fail; finite and nonnegative.
@@ -34,6 +37,8 @@ pub struct Config {
     pub skip_unparsed: Option<bool>,
     /// As `ScanOptions::partial_unparsed`.
     pub partial_unparsed: Option<bool>,
+    /// As `ScanOptions::skip_coverage_excluded`.
+    pub skip_coverage_excluded: Option<bool>,
     /// As `ScanOptions::defines`.
     pub defines: Option<Vec<String>>,
     /// Baseline file, as `ScanOptions::baseline`. Written relative to the
@@ -102,6 +107,8 @@ pub struct Overrides {
     pub skip_unparsed: Option<bool>,
     /// `--partial-unparsed` / `--no-partial-unparsed`.
     pub partial_unparsed: Option<bool>,
+    /// `--skip-coverage-excluded` / `--no-skip-coverage-excluded`.
+    pub skip_coverage_excluded: Option<bool>,
     /// `--no-ignore` gives `Some(false)`.
     pub respect_ignore_files: Option<bool>,
     /// `--include` values; a non-empty list replaces the config list.
@@ -129,6 +136,8 @@ pub struct Resolved {
     pub skip_unparsed: bool,
     /// Effective `partial_unparsed`.
     pub partial_unparsed: bool,
+    /// Effective `skip_coverage_excluded`.
+    pub skip_coverage_excluded: bool,
     /// Effective `respect_ignore_files`.
     pub respect_ignore_files: bool,
     /// Effective include globs.
@@ -163,6 +172,10 @@ pub fn resolve(config: Option<&Config>, cli: &Overrides) -> Resolved {
         partial_unparsed: cli
             .partial_unparsed
             .or(config.partial_unparsed)
+            .unwrap_or(false),
+        skip_coverage_excluded: cli
+            .skip_coverage_excluded
+            .or(config.skip_coverage_excluded)
             .unwrap_or(false),
         respect_ignore_files: cli
             .respect_ignore_files
@@ -203,16 +216,18 @@ mod tests {
     #[test]
     fn loads_a_full_file() {
         let (_dir, path) = write(
-            r#"{ "version": 1, "threshold": 7.5, "include": ["src/**"],
+            r#"{ "$schema": "config.v1.schema.json", "version": 1, "threshold": 7.5, "include": ["src/**"],
                 "exclude": ["**/Migrations/**"], "respect_ignore_files": false,
                 "require_coverage": true, "fail_on_empty": true,
-                "skip_unparsed": true, "partial_unparsed": true, "defines": ["NET10_0"],
+                "skip_unparsed": true, "partial_unparsed": true,
+                "skip_coverage_excluded": true, "defines": ["NET10_0"],
                 "baseline": "ci/baseline.json" }"#,
         );
         let config = load(&path).unwrap();
         assert_eq!(
             config,
             Config {
+                schema: Some("config.v1.schema.json".into()),
                 version: 1,
                 threshold: Some(7.5),
                 include: Some(vec!["src/**".into()]),
@@ -222,6 +237,7 @@ mod tests {
                 fail_on_empty: Some(true),
                 skip_unparsed: Some(true),
                 partial_unparsed: Some(true),
+                skip_coverage_excluded: Some(true),
                 defines: Some(vec!["NET10_0".into()]),
                 baseline: Some(path.parent().unwrap().join("ci/baseline.json")),
             }
@@ -249,6 +265,17 @@ mod tests {
     #[test]
     fn rejects_unknown_fields() {
         assert!(rejected(r#"{"version":1,"treshold":3}"#).contains("unknown field"));
+    }
+
+    #[test]
+    fn accepts_a_schema_location_without_reading_it() {
+        let (_dir, path) = write(r#"{"$schema":"./no/such/file.json","version":1}"#);
+        assert_eq!(
+            load(&path).unwrap().schema.as_deref(),
+            Some("./no/such/file.json")
+        );
+        assert!(rejected(r#"{"$schema":3,"version":1}"#).contains("invalid type"));
+        assert!(rejected(r#"{"schema":"x","version":1}"#).contains("unknown field"));
     }
 
     #[test]
@@ -317,6 +344,7 @@ mod tests {
                 fail_on_empty: false,
                 skip_unparsed: false,
                 partial_unparsed: false,
+                skip_coverage_excluded: false,
                 respect_ignore_files: true,
                 include: vec![],
                 exclude: vec![],
@@ -329,6 +357,7 @@ mod tests {
     #[test]
     fn config_overrides_defaults() {
         let config = Config {
+            schema: None,
             version: 1,
             threshold: Some(4.0),
             include: Some(strings(&["a"])),
@@ -338,6 +367,7 @@ mod tests {
             fail_on_empty: Some(true),
             skip_unparsed: Some(true),
             partial_unparsed: None,
+            skip_coverage_excluded: Some(true),
             defines: Some(strings(&["X"])),
             baseline: Some(PathBuf::from("cfg/base.json")),
         };
@@ -350,6 +380,7 @@ mod tests {
                 fail_on_empty: true,
                 skip_unparsed: true,
                 partial_unparsed: false,
+                skip_coverage_excluded: true,
                 respect_ignore_files: false,
                 include: strings(&["a"]),
                 exclude: strings(&["b"]),
@@ -362,6 +393,7 @@ mod tests {
     #[test]
     fn cli_overrides_config() {
         let config = Config {
+            schema: None,
             version: 1,
             threshold: Some(4.0),
             include: Some(strings(&["a"])),
@@ -371,6 +403,7 @@ mod tests {
             fail_on_empty: Some(true),
             skip_unparsed: Some(true),
             partial_unparsed: None,
+            skip_coverage_excluded: Some(true),
             defines: Some(strings(&["X"])),
             baseline: Some(PathBuf::from("cfg/base.json")),
         };
@@ -380,6 +413,7 @@ mod tests {
             fail_on_empty: Some(false),
             skip_unparsed: Some(false),
             partial_unparsed: None,
+            skip_coverage_excluded: Some(false),
             respect_ignore_files: Some(false),
             include: strings(&["c", "d"]),
             exclude: strings(&["e"]),
@@ -396,6 +430,7 @@ mod tests {
                 fail_on_empty: false,
                 skip_unparsed: false,
                 partial_unparsed: false,
+                skip_coverage_excluded: false,
                 respect_ignore_files: false,
                 include: strings(&["c", "d"]),
                 exclude: strings(&["e"]),
