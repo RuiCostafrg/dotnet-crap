@@ -1,0 +1,3 @@
+# Production-linked check
+
+`python3 verification/lean/check_extracted.py` checks the three current production Rust score expressions and strict threshold pattern before emitting Lean. The bounded Lean translated model checks 51,300 adjacent percentage transitions, 513 full-coverage points and two negative controls. Translation assumes standard Float multiplication for `powi(2/3)` and is not a proof of Rust lowering or compiler behavior. Unproved modules: C# analysis, preprocessing and source placement, Cobertura parsing/selection, coverage attribution, baseline, report/SARIF, CLI and workflow integrations.
