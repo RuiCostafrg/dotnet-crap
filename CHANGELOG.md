@@ -1,5 +1,25 @@
 # Changelog
 
+## [2.6.0](https://github.com/RuiCostafrg/dotnet-crap/releases/tag/v2.6.0)
+
+- Move the Tree-sitter C# grammar from a pinned commit to the published 0.25.0.
+  It keeps only one branch of an `#if`, so the scanner now reads the others
+  itself: every branch is still scored, with the same locations, complexities and
+  baseline fingerprints. Nothing changed in the five evaluated projects and five
+  more. See [Grammar pin](docs/PREPROCESSOR.md#grammar-pin).
+- Parse assignments to a ref-returning call without arguments (`R() = v;`) and
+  `allows ref struct` with any spacing. Files with them failed before.
+- Fix: `&&` and `||` in an `#if` condition around attribute lists no longer count
+  as decisions, as documented. Such callables get a **lower** complexity, and
+  baselines still match them.
+- Fix: when an `#else` branch has its own file-scoped namespace, its callables no
+  longer get the namespace of the `#if` branch in their scope (`A.B` is now `B`).
+  **Baselines** that list such callables have to be written again.
+- Fix: the code in the hole of a raw string such as `$$"""{{{x}}}"""` is scored.
+  The **baseline fingerprint** of a method with such a string changes.
+- A file with an `#else` or `#elif` takes about twice as long to scan, since it
+  is parsed once for each branch. Other files take the same time or less.
+
 ## [2.5.0](https://github.com/RuiCostafrg/dotnet-crap/releases/tag/v2.5.0)
 
 - Add `--skip-coverage-excluded` and the config key `skip_coverage_excluded`,

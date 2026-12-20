@@ -1,0 +1,494 @@
+[
+  {
+    "name": "members_in_every_branch",
+    "source": "class C {\n#if A\nint M(bool b) => b ? 1 : 2;\n#elif B\nint N(bool b, bool c) => b && c ? 1 : 2;\n#else\nint O() => 1;\n#endif\nint P() => 2;\n}\n",
+    "none": [
+      [3, 1, 3, 2, "C", "M(bool)", "406038a8fa4b01a8"],
+      [5, 1, 5, 3, "C", "N(bool,bool)", "eeee2177692729df"],
+      [7, 1, 7, 1, "C", "O()", "5ef2add05841f2dc"],
+      [9, 1, 9, 1, "C", "P()", "d38028bc0225279b"]
+    ],
+    "a": [
+      [3, 1, 3, 2, "C", "M(bool)", "406038a8fa4b01a8"],
+      [5, 1, 5, 3, "C", "N(bool,bool)", "eeee2177692729df"],
+      [7, 1, 7, 1, "C", "O()", "5ef2add05841f2dc"],
+      [9, 1, 9, 1, "C", "P()", "d38028bc0225279b"]
+    ]
+  },
+  {
+    "name": "nested_groups",
+    "source": "class C {\n#if A\n#if B\nint M() => 1;\n#elif C\nint N(bool b) => b ? 1 : 2;\n#endif\nint O() => 1;\n#else\n#if D\nint P() { if (x) return 1; return 2; }\n#else\nint Q() => 1;\n#endif\n#endif\n}\n",
+    "none": [
+      [4, 1, 4, 1, "C", "M()", "5ef2add05841f2dc"],
+      [6, 1, 6, 2, "C", "N(bool)", "406038a8fa4b01a8"],
+      [8, 1, 8, 1, "C", "O()", "5ef2add05841f2dc"],
+      [11, 1, 11, 2, "C", "P()", "e66db67e742a13d0"],
+      [13, 1, 13, 1, "C", "Q()", "5ef2add05841f2dc"]
+    ],
+    "a": [
+      [4, 1, 4, 1, "C", "M()", "5ef2add05841f2dc"],
+      [6, 1, 6, 2, "C", "N(bool)", "406038a8fa4b01a8"],
+      [8, 1, 8, 1, "C", "O()", "5ef2add05841f2dc"],
+      [11, 1, 11, 2, "C", "P()", "e66db67e742a13d0"],
+      [13, 1, 13, 1, "C", "Q()", "5ef2add05841f2dc"]
+    ]
+  },
+  {
+    "name": "statements",
+    "source": "class C { int M(int x) {\nif (x > 1) return 1;\n#if A\nif (x > 2) return 2;\n#pragma warning disable 1\n#elif B\nwhile (x > 3) x--;\nF(() => x ?? 1);\n#else\n#error no\n#endif\nreturn x;\n} }\n",
+    "none": [
+      [1, 11, 13, 4, "C", "M(int)", "34b476081d769f54"],
+      [8, 3, 8, 2, "C.M", "lambda_expression()", "bb359f958acbe45e"]
+    ],
+    "a": [
+      [1, 11, 13, 4, "C", "M(int)", "34b476081d769f54"],
+      [8, 3, 8, 2, "C.M", "lambda_expression()", "bb359f958acbe45e"]
+    ]
+  },
+  {
+    "name": "expression_in_every_branch",
+    "source": "class C { int M(bool a) =>\n#if A\na ? 1 : 2\n#elif B\n(a && a) ? 1 : 2\n#else\n3\n#endif\n; }\n",
+    "none": [
+      [1, 11, 9, 4, "C", "M(bool)", "1b2e65d7d2d73895"]
+    ],
+    "a": [
+      [1, 11, 9, 4, "C", "M(bool)", "1b2e65d7d2d73895"]
+    ]
+  },
+  {
+    "name": "expression_after_an_empty_branch",
+    "source": "class C { int M(bool a) =>\n#if A\n#error no\n#elif B\n\n#else\na ? 1 : 2\n#endif\n; }\n",
+    "none": [
+      [1, 11, 9, 2, "C", "M(bool)", "3c9e35ec8fdc64c0"]
+    ],
+    "a": [
+      [1, 11, 9, 2, "C", "M(bool)", "3c9e35ec8fdc64c0"]
+    ]
+  },
+  {
+    "name": "operand_and_argument",
+    "source": "class C { void M(bool a) { var x = a &&\n#if A\na\n#else\n(a || a)\n#endif\n; F(1,\n#if A\n2\n#else\na ? 1 : 2\n#endif\n); } }\n",
+    "none": [
+      [1, 11, 13, 4, "C", "M(bool)", "55c4c409c3893f65"]
+    ],
+    "a": [
+      [1, 11, 13, 4, "C", "M(bool)", "55c4c409c3893f65"]
+    ]
+  },
+  {
+    "name": "attribute_lists",
+    "source": "class C {\n#if A\n[X]\n#elif B\n[Y] [Z(1)]\n#endif\npublic int M(bool a) => a ? 1 : 2;\n[X]\n#if A\n[Y]\n#endif\nint N() => 1;\n}\n",
+    "none": [
+      [2, 1, 7, 2, "C", "M(bool)", "50baa19d2c608732"],
+      [8, 1, 12, 1, "C", "N()", "bb375375ce885ff9"]
+    ],
+    "a": [
+      [2, 1, 7, 2, "C", "M(bool)", "50baa19d2c608732"],
+      [8, 1, 12, 1, "C", "N()", "bb375375ce885ff9"]
+    ]
+  },
+  {
+    "name": "attribute_arguments",
+    "source": "class C {\n[Theory(\n#if A\nSkip = \"x\"\n#endif\n)]\nint M() => 1;\n[X(\n#if A\n\"y\"\n#else\n\"z\"\n#endif\n)]\nint N() => 1;\n[Z(\n#if A\n#endif\n)]\nint O() => 1;\n#if B\n[Y(\n#if A\n1\n#endif\n)]\n#endif\nint P() => 1;\n}\n",
+    "none": [
+      [2, 1, 7, 1, "C", "M()", "0a00f2080486bcef"],
+      [8, 1, 15, 1, "C", "N()", "94e29b99b7f50f59"],
+      [16, 1, 20, 1, "C", "O()", "9ce0673e2a4e8835"],
+      [21, 1, 28, 1, "C", "P()", "aefdb6132814ba60"]
+    ],
+    "a": [
+      [2, 1, 7, 1, "C", "M()", "0a00f2080486bcef"],
+      [8, 1, 15, 1, "C", "N()", "94e29b99b7f50f59"],
+      [16, 1, 20, 1, "C", "O()", "9ce0673e2a4e8835"],
+      [21, 1, 28, 1, "C", "P()", "aefdb6132814ba60"]
+    ]
+  },
+  {
+    "name": "last_attribute_list_before_a_parameter",
+    "source": "class C { int M(\n#if A\n[X]\n#endif\nint p) => p; }\n",
+    "none": [
+      [1, 11, 5, 1, "C", "M(int)", "89680b45a59d6a9a"]
+    ],
+    "a": [
+      [1, 11, 5, 1, "C", "M(int)", "89680b45a59d6a9a"]
+    ]
+  },
+  {
+    "name": "enum_and_initializer",
+    "source": "enum E { P,\n#if A\nQ,\n#else\nR = 2,\n#endif\n}\nclass C { int[] x = { 1,\n#if A\nF(a => a ? 1 : 2)\n#endif\n}; }\n",
+    "none": [
+
+    ],
+    "a": [
+      [10, 3, 10, 2, "C", "lambda_expression()", "e095f21b4fd5335f"]
+    ]
+  },
+  {
+    "name": "switch_sections",
+    "source": "class C { int M(int x) { switch (x) {\ncase 1: return 1;\n#if A\ncase 2: case 3: return 2;\n#else\ncase 4 when x > 1: return 3;\n#endif\ndefault: return 0;\n} } }\n",
+    "none": [
+      [1, 11, 9, 4, "C", "M(int)", "515c997a8b2af144"]
+    ],
+    "a": [
+      [1, 11, 9, 4, "C", "M(int)", "32bd10d693bdbd85"]
+    ]
+  },
+  {
+    "name": "adjacent_groups",
+    "source": "class C {\n#if A\nint M() => 1;\n#endif\n#if B\nint N(bool a) => a ? 1 : 2;\n#else\nint O() => 1;\n#endif\n#if C\n#endif\nint P() => 1;\n}\n",
+    "none": [
+      [3, 1, 3, 1, "C", "M()", "5ef2add05841f2dc"],
+      [6, 1, 6, 2, "C", "N(bool)", "e0b08b414d59ec43"],
+      [8, 1, 8, 1, "C", "O()", "5ef2add05841f2dc"],
+      [12, 1, 12, 1, "C", "P()", "5ef2add05841f2dc"]
+    ],
+    "a": [
+      [3, 1, 3, 1, "C", "M()", "5ef2add05841f2dc"],
+      [6, 1, 6, 2, "C", "N(bool)", "e0b08b414d59ec43"],
+      [8, 1, 8, 1, "C", "O()", "5ef2add05841f2dc"],
+      [12, 1, 12, 1, "C", "P()", "5ef2add05841f2dc"]
+    ]
+  },
+  {
+    "name": "empty_groups",
+    "source": "#if A\n#if B\n#endif\n#elif C\n#endif\nclass C { void M() { F(\n#if A\n#endif\n); } }\n",
+    "none": [
+      [6, 11, 9, 1, "C", "M()", "f3a42bb1fa83d470"]
+    ],
+    "a": [
+      [6, 11, 9, 1, "C", "M()", "f3a42bb1fa83d470"]
+    ]
+  },
+  {
+    "name": "else_bodies",
+    "source": "class C { void M(bool a) { if (a) F(); else\n#if A\n{ if (a) F(); }\n#else\nG();\n#endif\n} }\n",
+    "none": [
+      [1, 11, 7, 3, "C", "M(bool)", "f0851fe3dd49c725"]
+    ],
+    "a": [
+      [1, 11, 7, 3, "C", "M(bool)", "f0851fe3dd49c725"]
+    ]
+  },
+  {
+    "name": "file_scoped_namespace_before_groups",
+    "source": "namespace N;\n#if A\nclass C { int M() => 1; }\n#else\nclass D { int M(bool a) => a ? 1 : 2; }\n#endif\nclass E { int M() => 1; }\n",
+    "none": [
+      [3, 11, 3, 1, "N.C", "M()", "5ef2add05841f2dc"],
+      [5, 11, 5, 2, "N.D", "M(bool)", "e0b08b414d59ec43"],
+      [7, 11, 7, 1, "N.E", "M()", "5ef2add05841f2dc"]
+    ],
+    "a": [
+      [3, 11, 3, 1, "N.C", "M()", "5ef2add05841f2dc"],
+      [5, 11, 5, 2, "N.D", "M(bool)", "e0b08b414d59ec43"],
+      [7, 11, 7, 1, "N.E", "M()", "5ef2add05841f2dc"]
+    ]
+  },
+  {
+    "name": "file_scoped_namespace_in_branches",
+    "source": "using Q;\n#if A\nnamespace N;\n#else\nnamespace O;\n#endif\nclass C { int M() => 1;\n#if B\nint P() => 1;\n#else\nint R(bool a) => a ? 1 : 2;\n#endif\n}\n#if B\nclass D { int M() => 1; }\n#endif\n",
+    "none": [
+      [7, 11, 7, 1, "C", "M()", "5ef2add05841f2dc"],
+      [9, 1, 9, 1, "C", "P()", "5ef2add05841f2dc"],
+      [11, 1, 11, 2, "C", "R(bool)", "e0b08b414d59ec43"],
+      [15, 11, 15, 1, "D", "M()", "5ef2add05841f2dc"]
+    ],
+    "a": [
+      [7, 11, 7, 1, "C", "M()", "5ef2add05841f2dc"],
+      [9, 1, 9, 1, "C", "P()", "5ef2add05841f2dc"],
+      [11, 1, 11, 2, "C", "R(bool)", "e0b08b414d59ec43"],
+      [15, 11, 15, 1, "D", "M()", "5ef2add05841f2dc"]
+    ]
+  },
+  {
+    "name": "file_scoped_namespace_with_types_in_a_branch",
+    "source": "#if A\nnamespace N;\nclass C { int M() => 1; }\n#endif\nclass D { int M() => 1; }\n",
+    "none": [
+      [3, 11, 3, 1, "N.C", "M()", "5ef2add05841f2dc"],
+      [5, 11, 5, 1, "D", "M()", "5ef2add05841f2dc"]
+    ],
+    "a": [
+      [3, 11, 3, 1, "N.C", "M()", "5ef2add05841f2dc"],
+      [5, 11, 5, 1, "D", "M()", "5ef2add05841f2dc"]
+    ]
+  },
+  {
+    "name": "file_scoped_namespace_in_a_nested_group",
+    "source": "#if A\n#if B\nnamespace N;\n#else\nnamespace O;\n#endif\nclass C { int M() => 1; }\n#endif\nclass D { int M() => 1; }\n",
+    "none": [
+      [7, 11, 7, 1, "C", "M()", "5ef2add05841f2dc"],
+      [9, 11, 9, 1, "D", "M()", "5ef2add05841f2dc"]
+    ],
+    "a": [
+      [7, 11, 7, 1, "C", "M()", "5ef2add05841f2dc"],
+      [9, 11, 9, 1, "D", "M()", "5ef2add05841f2dc"]
+    ]
+  },
+  {
+    "name": "nested_callables",
+    "source": "class C { void M() {\nF(x => {\n#if A\nreturn G(y => y && x);\n#else\nint L(int z) => z > 1 ? 1 : 2;\nreturn L(1);\n#endif\n}); } }\n",
+    "none": [
+      [1, 11, 9, 1, "C", "M()", "e1561ddff78773e9"],
+      [2, 3, 9, 1, "C.M", "lambda_expression()", "3e0776c450c6b859"],
+      [4, 10, 4, 2, "C.M.lambda_expression", "lambda_expression()", "4ccd2ea03a20614e"],
+      [6, 1, 6, 2, "C.M.lambda_expression", "L(int)", "cf8bf84134a213c6"]
+    ],
+    "a": [
+      [1, 11, 9, 1, "C", "M()", "e1561ddff78773e9"],
+      [2, 3, 9, 1, "C.M", "lambda_expression()", "3e0776c450c6b859"],
+      [4, 10, 4, 2, "C.M.lambda_expression", "lambda_expression()", "4ccd2ea03a20614e"],
+      [6, 1, 6, 2, "C.M.lambda_expression", "L(int)", "cf8bf84134a213c6"]
+    ]
+  },
+  {
+    "name": "comments_and_regions",
+    "source": "class C {\n/// <summary>a</summary>\n#if A // why\n  // note\n#region r && s\nint M() => 1; /* c */\n#endregion\n# else // no\nint N() => 1;\n  # endif // A\n}\n",
+    "none": [
+      [6, 1, 6, 1, "C", "M()", "5ef2add05841f2dc"],
+      [9, 1, 9, 1, "C", "N()", "5ef2add05841f2dc"]
+    ],
+    "a": [
+      [6, 1, 6, 1, "C", "M()", "5ef2add05841f2dc"],
+      [9, 1, 9, 1, "C", "N()", "5ef2add05841f2dc"]
+    ]
+  },
+  {
+    "name": "verbatim_and_raw_strings",
+    "source": "class C {\n#if A\nstring M() => @\"a \"\"b\"\" \" + $@\"c {d} \"\"e\"\"\";\n#else\nstring N() => \"\"\"\n  #x \"a\"\n  \"\"\" + $$\"\"\"r {b} {{a}} }\"\"\";\n#endif\n}\n",
+    "none": [
+      [3, 1, 3, 1, "C", "M()", "5dc1d423d2203ba0"],
+      [5, 1, 7, 1, "C", "N()", "5e564438488ad7d7"]
+    ],
+    "a": [
+      [3, 1, 3, 1, "C", "M()", "5dc1d423d2203ba0"],
+      [5, 1, 7, 1, "C", "N()", "5e564438488ad7d7"]
+    ]
+  },
+  {
+    "name": "lone_at_sign_string",
+    "source": "class C {\n#if A\nstring M(string a) => a + \"@\" + a;\n#elif B\n#else\nstring N(bool a) => a ? \" @\" : null;\n#endif\n}\n",
+    "none": [
+      [3, 1, 3, 1, "C", "M(string)", "9cbc8cbce25aa348"],
+      [6, 1, 6, 2, "C", "N(bool)", "f02795eb164e67ef"]
+    ],
+    "a": [
+      [3, 1, 3, 1, "C", "M(string)", "9cbc8cbce25aa348"],
+      [6, 1, 6, 2, "C", "N(bool)", "f02795eb164e67ef"]
+    ]
+  },
+  {
+    "name": "other_directives",
+    "source": "#define A\n#nullable enable\nclass C {\n#line 10 \"x.cs\"\nint M() {\n#pragma warning disable 1, 2 // c\nreturn 1;\n#line default\n}\n}\n",
+    "none": [
+      [5, 1, 9, 1, "C", "M()", "7040024f04e7ca51"]
+    ],
+    "a": [
+      [5, 1, 9, 1, "C", "M()", "7040024f04e7ca51"]
+    ]
+  },
+  {
+    "name": "crlf",
+    "source": "class C {\r\n#if A\r\nint M() => 1;\r\n#else\r\nint N(bool a) => a ? 1 : 2;\r\n#endif\r\n#region r\r\nint O() => 1;\r\n#endregion\r\n}\r\n",
+    "none": [
+      [3, 1, 3, 1, "C", "M()", "5ef2add05841f2dc"],
+      [5, 1, 5, 2, "C", "N(bool)", "e0b08b414d59ec43"],
+      [8, 1, 8, 1, "C", "O()", "5ef2add05841f2dc"]
+    ],
+    "a": [
+      [3, 1, 3, 1, "C", "M()", "5ef2add05841f2dc"],
+      [5, 1, 5, 2, "C", "N(bool)", "e0b08b414d59ec43"],
+      [8, 1, 8, 1, "C", "O()", "5ef2add05841f2dc"]
+    ]
+  },
+  {
+    "name": "no_final_line_break",
+    "source": "class C { int M() => 1; }\n#if A\nclass D { int M() => 1; }\n#endif",
+    "none": [
+      [1, 11, 1, 1, "C", "M()", "5ef2add05841f2dc"],
+      [3, 11, 3, 1, "D", "M()", "5ef2add05841f2dc"]
+    ],
+    "a": [
+      [1, 11, 1, 1, "C", "M()", "5ef2add05841f2dc"],
+      [3, 11, 3, 1, "D", "M()", "5ef2add05841f2dc"]
+    ]
+  },
+  {
+    "name": "forty_branches",
+    "source": "class C {\n#if S0\nint M0() => 1;\n#elif S1\nint M1(bool b) => b ? 1 : 0;\n#elif S2\nint M2(bool b) => b ? 2 : 0;\n#elif S3\nint M3(bool b) => b ? 3 : 0;\n#elif S4\nint M4(bool b) => b ? 4 : 0;\n#elif S5\nint M5(bool b) => b ? 5 : 0;\n#elif S6\nint M6(bool b) => b ? 6 : 0;\n#elif S7\nint M7(bool b) => b ? 7 : 0;\n#elif S8\nint M8(bool b) => b ? 8 : 0;\n#elif S9\nint M9(bool b) => b ? 9 : 0;\n#elif S10\nint M10(bool b) => b ? 10 : 0;\n#elif S11\nint M11(bool b) => b ? 11 : 0;\n#elif S12\nint M12(bool b) => b ? 12 : 0;\n#elif S13\nint M13(bool b) => b ? 13 : 0;\n#elif S14\nint M14(bool b) => b ? 14 : 0;\n#elif S15\nint M15(bool b) => b ? 15 : 0;\n#elif S16\nint M16(bool b) => b ? 16 : 0;\n#elif S17\nint M17(bool b) => b ? 17 : 0;\n#elif S18\nint M18(bool b) => b ? 18 : 0;\n#elif S19\nint M19(bool b) => b ? 19 : 0;\n#elif S20\nint M20(bool b) => b ? 20 : 0;\n#elif S21\nint M21(bool b) => b ? 21 : 0;\n#elif S22\nint M22(bool b) => b ? 22 : 0;\n#elif S23\nint M23(bool b) => b ? 23 : 0;\n#elif S24\nint M24(bool b) => b ? 24 : 0;\n#elif S25\nint M25(bool b) => b ? 25 : 0;\n#elif S26\nint M26(bool b) => b ? 26 : 0;\n#elif S27\nint M27(bool b) => b ? 27 : 0;\n#elif S28\nint M28(bool b) => b ? 28 : 0;\n#elif S29\nint M29(bool b) => b ? 29 : 0;\n#elif S30\nint M30(bool b) => b ? 30 : 0;\n#elif S31\nint M31(bool b) => b ? 31 : 0;\n#elif S32\nint M32(bool b) => b ? 32 : 0;\n#elif S33\nint M33(bool b) => b ? 33 : 0;\n#elif S34\nint M34(bool b) => b ? 34 : 0;\n#elif S35\nint M35(bool b) => b ? 35 : 0;\n#elif S36\nint M36(bool b) => b ? 36 : 0;\n#elif S37\nint M37(bool b) => b ? 37 : 0;\n#elif S38\nint M38(bool b) => b ? 38 : 0;\n#elif S39\nint M39(bool b) => b ? 39 : 0;\n#endif\n}\n",
+    "none": [
+      [3, 1, 3, 1, "C", "M0()", "5ef2add05841f2dc"],
+      [5, 1, 5, 2, "C", "M1(bool)", "e3907a804d7fea38"],
+      [7, 1, 7, 2, "C", "M2(bool)", "df292a27204bd20b"],
+      [9, 1, 9, 2, "C", "M3(bool)", "2de8f9bbe848bac7"],
+      [11, 1, 11, 2, "C", "M4(bool)", "21ef4658c796e23a"],
+      [13, 1, 13, 2, "C", "M5(bool)", "2906ec4a4f2e71d3"],
+      [15, 1, 15, 2, "C", "M6(bool)", "02c0e9a0688367ea"],
+      [17, 1, 17, 2, "C", "M7(bool)", "aad9938ba614d379"],
+      [19, 1, 19, 2, "C", "M8(bool)", "300ebe56c7a1d3fa"],
+      [21, 1, 21, 2, "C", "M9(bool)", "53be35c8189eb4a1"],
+      [23, 1, 23, 2, "C", "M10(bool)", "350c91660e8c7815"],
+      [25, 1, 25, 2, "C", "M11(bool)", "add695b4bb519a69"],
+      [27, 1, 27, 2, "C", "M12(bool)", "115286db7db14714"],
+      [29, 1, 29, 2, "C", "M13(bool)", "48ddc668007c55de"],
+      [31, 1, 31, 2, "C", "M14(bool)", "b653d213e9da3d90"],
+      [33, 1, 33, 2, "C", "M15(bool)", "57b39d7c65db08bb"],
+      [35, 1, 35, 2, "C", "M16(bool)", "7090de912b5d94b8"],
+      [37, 1, 37, 2, "C", "M17(bool)", "c07b26372fb49f75"],
+      [39, 1, 39, 2, "C", "M18(bool)", "6a0bca756af1a83d"],
+      [41, 1, 41, 2, "C", "M19(bool)", "239484c6935c3b41"],
+      [43, 1, 43, 2, "C", "M20(bool)", "bdaac1647b1a3b95"],
+      [45, 1, 45, 2, "C", "M21(bool)", "3d9669cdfb538908"],
+      [47, 1, 47, 2, "C", "M22(bool)", "e61defc41dc3a1a5"],
+      [49, 1, 49, 2, "C", "M23(bool)", "b584ca3e69c1ca57"],
+      [51, 1, 51, 2, "C", "M24(bool)", "7b8d081dd6a9747e"],
+      [53, 1, 53, 2, "C", "M25(bool)", "57b11670f222dd02"],
+      [55, 1, 55, 2, "C", "M26(bool)", "9842e162e94511e4"],
+      [57, 1, 57, 2, "C", "M27(bool)", "04e057f3f07e09bd"],
+      [59, 1, 59, 2, "C", "M28(bool)", "14d0622398bd3e9f"],
+      [61, 1, 61, 2, "C", "M29(bool)", "4d667e4305c3b8ab"],
+      [63, 1, 63, 2, "C", "M30(bool)", "794ba456470db0fb"],
+      [65, 1, 65, 2, "C", "M31(bool)", "8a99306c145f8636"],
+      [67, 1, 67, 2, "C", "M32(bool)", "27524a68161cadeb"],
+      [69, 1, 69, 2, "C", "M33(bool)", "e2aa3db79c777429"],
+      [71, 1, 71, 2, "C", "M34(bool)", "1d3f223fff80ba4d"],
+      [73, 1, 73, 2, "C", "M35(bool)", "f2f41a99cb22358c"],
+      [75, 1, 75, 2, "C", "M36(bool)", "5218c735373deaad"],
+      [77, 1, 77, 2, "C", "M37(bool)", "f47224422bd955f7"],
+      [79, 1, 79, 2, "C", "M38(bool)", "a9fef126ff73753e"],
+      [81, 1, 81, 2, "C", "M39(bool)", "152860185001e17d"]
+    ],
+    "a": [
+      [3, 1, 3, 1, "C", "M0()", "5ef2add05841f2dc"],
+      [5, 1, 5, 2, "C", "M1(bool)", "e3907a804d7fea38"],
+      [7, 1, 7, 2, "C", "M2(bool)", "df292a27204bd20b"],
+      [9, 1, 9, 2, "C", "M3(bool)", "2de8f9bbe848bac7"],
+      [11, 1, 11, 2, "C", "M4(bool)", "21ef4658c796e23a"],
+      [13, 1, 13, 2, "C", "M5(bool)", "2906ec4a4f2e71d3"],
+      [15, 1, 15, 2, "C", "M6(bool)", "02c0e9a0688367ea"],
+      [17, 1, 17, 2, "C", "M7(bool)", "aad9938ba614d379"],
+      [19, 1, 19, 2, "C", "M8(bool)", "300ebe56c7a1d3fa"],
+      [21, 1, 21, 2, "C", "M9(bool)", "53be35c8189eb4a1"],
+      [23, 1, 23, 2, "C", "M10(bool)", "350c91660e8c7815"],
+      [25, 1, 25, 2, "C", "M11(bool)", "add695b4bb519a69"],
+      [27, 1, 27, 2, "C", "M12(bool)", "115286db7db14714"],
+      [29, 1, 29, 2, "C", "M13(bool)", "48ddc668007c55de"],
+      [31, 1, 31, 2, "C", "M14(bool)", "b653d213e9da3d90"],
+      [33, 1, 33, 2, "C", "M15(bool)", "57b39d7c65db08bb"],
+      [35, 1, 35, 2, "C", "M16(bool)", "7090de912b5d94b8"],
+      [37, 1, 37, 2, "C", "M17(bool)", "c07b26372fb49f75"],
+      [39, 1, 39, 2, "C", "M18(bool)", "6a0bca756af1a83d"],
+      [41, 1, 41, 2, "C", "M19(bool)", "239484c6935c3b41"],
+      [43, 1, 43, 2, "C", "M20(bool)", "bdaac1647b1a3b95"],
+      [45, 1, 45, 2, "C", "M21(bool)", "3d9669cdfb538908"],
+      [47, 1, 47, 2, "C", "M22(bool)", "e61defc41dc3a1a5"],
+      [49, 1, 49, 2, "C", "M23(bool)", "b584ca3e69c1ca57"],
+      [51, 1, 51, 2, "C", "M24(bool)", "7b8d081dd6a9747e"],
+      [53, 1, 53, 2, "C", "M25(bool)", "57b11670f222dd02"],
+      [55, 1, 55, 2, "C", "M26(bool)", "9842e162e94511e4"],
+      [57, 1, 57, 2, "C", "M27(bool)", "04e057f3f07e09bd"],
+      [59, 1, 59, 2, "C", "M28(bool)", "14d0622398bd3e9f"],
+      [61, 1, 61, 2, "C", "M29(bool)", "4d667e4305c3b8ab"],
+      [63, 1, 63, 2, "C", "M30(bool)", "794ba456470db0fb"],
+      [65, 1, 65, 2, "C", "M31(bool)", "8a99306c145f8636"],
+      [67, 1, 67, 2, "C", "M32(bool)", "27524a68161cadeb"],
+      [69, 1, 69, 2, "C", "M33(bool)", "e2aa3db79c777429"],
+      [71, 1, 71, 2, "C", "M34(bool)", "1d3f223fff80ba4d"],
+      [73, 1, 73, 2, "C", "M35(bool)", "f2f41a99cb22358c"],
+      [75, 1, 75, 2, "C", "M36(bool)", "5218c735373deaad"],
+      [77, 1, 77, 2, "C", "M37(bool)", "f47224422bd955f7"],
+      [79, 1, 79, 2, "C", "M38(bool)", "a9fef126ff73753e"],
+      [81, 1, 81, 2, "C", "M39(bool)", "152860185001e17d"]
+    ]
+  },
+  {
+    "name": "split_declaration",
+    "source": "class C { int M()\n#if A\n{ return x ? 1 : 2; }\n#else\n=> 1;\n#endif\n int N() => 1; }\n",
+    "none": [
+      [1, 11, 5, 1, "C", "M()", "5ef2add05841f2dc"],
+      [7, 2, 7, 1, "C", "N()", "5ef2add05841f2dc"]
+    ],
+    "a": [
+      [1, 11, 3, 2, "C", "M()", "7089bea6a9b86c24"],
+      [7, 2, 7, 1, "C", "N()", "5ef2add05841f2dc"]
+    ]
+  },
+  {
+    "name": "split_header",
+    "source": "class C {\n#if A\nint M(int a)\n#else\nint M(long a)\n#endif\n{ return 1; }\n}\n",
+    "none": [
+      [5, 1, 7, 1, "C", "M(long)", "ac93dfc8d2fb6349"]
+    ],
+    "a": [
+      [3, 1, 7, 1, "C", "M(int)", "eda2d03575cb62d9"]
+    ]
+  },
+  {
+    "name": "separators_in_a_branch",
+    "source": "class C { int[] x = { 1,\n#if A\n2, 3,\n#endif\n}; int M() => 1; }\n",
+    "none": [
+      [5, 4, 5, 1, "C", "M()", "5ef2add05841f2dc"]
+    ],
+    "a": [
+      [5, 4, 5, 1, "C", "M()", "5ef2add05841f2dc"]
+    ]
+  },
+  {
+    "name": "partial_expression",
+    "source": "class C { bool M(bool a) => a\n#if A\n&& a\n#endif\n; }\n",
+    "none": [
+      [1, 11, 5, 1, "C", "M(bool)", "4573a67a2f523c5a"]
+    ],
+    "a": [
+      [1, 11, 5, 2, "C", "M(bool)", "bb1126b98b3520de"]
+    ]
+  },
+  {
+    "name": "collection_element",
+    "source": "class C { int[] M(int a) => [1,\n#if A\na > 1 ? 1 : 2\n#endif\n]; }\n",
+    "none": [
+      [1, 11, 5, 1, "C", "M(int)", "8039bc7d2f6d97c3"]
+    ],
+    "a": [
+      [1, 11, 5, 2, "C", "M(int)", "8a8466fd20369c56"]
+    ]
+  },
+  {
+    "name": "named_argument",
+    "source": "class C { void M() { F(\n#if A\nx: 1\n#else\ny: 2\n#endif\n); } }\n",
+    "none": [
+      [1, 11, 7, 1, "C", "M()", "2cffa766235512aa"]
+    ],
+    "a": [
+      [1, 11, 7, 1, "C", "M()", "94b899c264bf9b2f"]
+    ]
+  },
+  {
+    "name": "nested_attribute_groups",
+    "source": "class C {\n#if A\n#if B\n[X]\n#endif\n[Y]\n#endif\nint M() => 1; }\n",
+    "none": [
+      [8, 1, 8, 1, "C", "M()", "5ef2add05841f2dc"]
+    ],
+    "a": [
+      [6, 1, 8, 1, "C", "M()", "4f8c2c57f3726ece"]
+    ]
+  },
+  {
+    "name": "final_directive_without_line_break",
+    "source": "class C {\n#if A\nint M() => 1;\n#else\nint N() => 1;\n#endif\n}\n#region r\n#endregion",
+    "none": [
+      [5, 1, 5, 1, "C", "N()", "5ef2add05841f2dc"]
+    ],
+    "a": [
+      [3, 1, 3, 1, "C", "M()", "5ef2add05841f2dc"]
+    ]
+  },
+  {
+    "name": "accessor_bodies",
+    "source": "class C { int P { get\n#if A\n=> 1;\n#else\n{ return x ? 1 : 2; }\n#endif\n} }\n",
+    "none": [
+      [1, 19, 5, 2, "C.P", "get()", "c8b6fa5426c8844f"]
+    ],
+    "a": [
+      [1, 19, 3, 1, "C.P", "get()", "728ec104f7171ab5"]
+    ]
+  }
+]

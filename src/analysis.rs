@@ -1,5 +1,6 @@
 //! Syntax traversal and CRAP scoring of C# callables.
 
+use crate::branches::{directive_word, is_extra, Cursor, View};
 use crate::error::{fail, ErrorKind, OptionExt, Result};
 use crate::Item;
 use sha2::{Digest, Sha256};
@@ -46,6 +47,10 @@ fn parameter_types(list: Option<Node<'_>>, source: &str) -> String {
         let Some(child) = list.child(i) else {
             continue;
         };
+        // A directive after a type carries the type's field.
+        if is_extra(child) {
+            continue;
+        }
         let ty = if child.kind() == "parameter" {
             child.child_by_field_name("type")
         } else {
@@ -120,11 +125,9 @@ const MAX_SCOPE_SEGMENTS: usize = 64;
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum ScopeKind {
     None,
-    /// Block `namespace N { }`: encloses its body.
+    /// `namespace N { }` or `namespace N;`: encloses its declarations.
     Namespace,
-    /// `namespace N;`: applies to the declarations after it in its parent.
-    FileScoped,
-    /// Class, struct, record, interface, enum or extension block.
+    /// Class, struct, record, interface, enum, union or extension block.
     Type,
     /// Property, indexer or event, whose accessors are callables.
     Member,
@@ -133,13 +136,13 @@ enum ScopeKind {
 /// Scope role of a node kind name.
 fn scope_kind(name: &str) -> ScopeKind {
     match name {
-        "namespace_declaration" => ScopeKind::Namespace,
-        "file_scoped_namespace_declaration" => ScopeKind::FileScoped,
+        "namespace_declaration" | "file_scoped_namespace_declaration" => ScopeKind::Namespace,
         "class_declaration"
         | "struct_declaration"
         | "record_declaration"
         | "interface_declaration"
         | "enum_declaration"
+        | "union_declaration"
         | "extension_declaration" => ScopeKind::Type,
         "property_declaration" | "indexer_declaration" | "event_declaration" => ScopeKind::Member,
         _ => ScopeKind::None,
@@ -187,7 +190,7 @@ fn scope_for(
 ) -> Option<String> {
     match kind {
         ScopeKind::None => known_name.map(str::to_owned),
-        ScopeKind::Namespace | ScopeKind::FileScoped => n
+        ScopeKind::Namespace => n
             .child_by_field_name("name")
             .map(|x| normalized_text(x, source)),
         ScopeKind::Type => Some(type_segment(n, source)),
@@ -207,9 +210,7 @@ fn join_scopes(scopes: &[Scope]) -> String {
 }
 
 /// Open the scope of `n`, if it has one, at `depth`; `known_name` is as for
-/// [`scope_for`]. A file-scoped namespace
-/// is a sibling of the declarations it covers, so it lasts until its parent, at
-/// `depth - 1`, ends; a walk that starts at such a node has no parent to bound it.
+/// [`scope_for`].
 fn open_scope(
     scopes: &mut Vec<Scope>,
     kind: ScopeKind,
@@ -218,14 +219,6 @@ fn open_scope(
     source: &str,
     depth: usize,
 ) {
-    let depth = if kind == ScopeKind::FileScoped {
-        match depth.checked_sub(1) {
-            Some(parent) => parent,
-            None => return,
-        }
-    } else {
-        depth
-    };
     if let Some(segment) = scope_for(kind, known_name, n, source) {
         scopes.push(Scope { depth, segment });
     }
@@ -259,8 +252,14 @@ fn signature(n: Node<'_>, name: &str, source: &str) -> String {
 /// callable, where hashing each callable's whole subtree would repeat the work
 /// for every level of nesting. `nested` maps callable node ids to indices of
 /// `items`, whose fingerprints must already be set for nested callables.
-fn fingerprint(
-    root: Node<'_>,
+///
+/// Baselines store these hashes, so tokens are cut as the grammars up to 0.24
+/// cut them: a directive's `#` and name are one token, its free text runs to the
+/// end of its line, a verbatim string is one token, and the text of a raw
+/// string with several `$` is cut before each run of `{`.
+fn fingerprint<'t>(
+    view: View<'t>,
+    root: Node<'t>,
     source: &str,
     nested: &HashMap<usize, usize>,
     items: &[Item],
@@ -278,11 +277,50 @@ fn fingerprint(
         .child_by_field_name("name")
         .filter(|name| name.kind() == "identifier")
         .map(|name| name.id());
-    let mut cursor = root.walk();
+    let mut cursor = view.cursor(root);
+    // The name of the directive whose `#` was just read.
+    let mut directive: Option<&str> = None;
+    let mut named = false;
     'walk: loop {
         let node = cursor.node();
         let mut descend = true;
-        if node.kind() == "comment" || Some(node.id()) == own_name {
+        let kind = node.kind();
+        if let Some(name) = directive.take() {
+            // An `#else` was parsed as an `#if` with a made-up condition.
+            descend = name != "else";
+            named = descend;
+        } else if named {
+            // The directive's name, already part of the `#` token.
+            named = false;
+            descend = false;
+        } else if matches!(kind, "comment" | "documentation_comment") || Some(node.id()) == own_name
+        {
+            descend = false;
+        } else if kind == "#" && !node.is_named() {
+            let (range, name) = directive_word(source, node.start_byte());
+            token(&source.as_bytes()[range]);
+            directive = Some(name);
+        } else if kind == "preproc_arg" {
+            let text = &source[node.start_byte()..];
+            token(text.split('\n').next().unwrap_or(text).as_bytes());
+            descend = false;
+        } else if kind == "string_content"
+            && node
+                .parent()
+                .is_some_and(|s| source[s.start_byte()..].starts_with("$$"))
+        {
+            let text = &source.as_bytes()[node.byte_range()];
+            let mut start = 0;
+            for i in 1..text.len() {
+                if text[i] == b'{' && text[i - 1] != b'{' {
+                    token(&text[start..i]);
+                    start = i;
+                }
+            }
+            token(&text[start..]);
+            descend = false;
+        } else if kind == "verbatim_string_literal" {
+            token(&source.as_bytes()[node.byte_range()]);
             descend = false;
         } else if let Some(&i) = nested.get(&node.id()).filter(|_| node.id() != root.id()) {
             token(items[i].fingerprint.as_bytes());
@@ -307,14 +345,14 @@ fn fingerprint(
 
 /// Finish the identity of a file's callables, given their nodes in item order:
 /// fingerprints, innermost first, and occurrence numbers in scan order.
-fn seal(nodes: &[Node<'_>], items: &mut [Item], source: &str) {
+fn seal<'t>(view: View<'t>, nodes: &[Node<'t>], items: &mut [Item], source: &str) {
     debug_assert_eq!(nodes.len(), items.len());
     let nested: HashMap<usize, usize> =
         nodes.iter().enumerate().map(|(i, n)| (n.id(), i)).collect();
     // A nested callable follows its enclosing callable in pre-order, so walking
     // backwards finishes it first.
     for i in (0..nodes.len()).rev() {
-        let digest = fingerprint(nodes[i], source, &nested, items);
+        let digest = fingerprint(view, nodes[i], source, &nested, items);
         items[i].fingerprint = digest;
     }
     let occurrences: Vec<usize> = {
@@ -474,7 +512,7 @@ fn span_coverage(
 /// A preprocessor directive's `condition` expression, which the compiler
 /// evaluates before the program runs and so contributes no decision point.
 fn directive_condition(n: Node<'_>) -> Option<Node<'_>> {
-    if matches!(n.kind(), "preproc_if" | "preproc_elif") {
+    if n.kind() == "preproc_if" {
         n.child_by_field_name("condition")
     } else {
         None
@@ -510,7 +548,7 @@ enum Class {
     Case,
     Discard,
     LogicalOperator,
-    /// `preproc_if` or `preproc_elif`: its `condition` is not runtime code.
+    /// `preproc_if`: its `condition` is not runtime code.
     Preprocessor,
 }
 
@@ -550,7 +588,6 @@ const CLASSES: &[(&str, Class)] = &[
     ("??", Class::LogicalOperator),
     ("??=", Class::LogicalOperator),
     ("preproc_if", Class::Preprocessor),
-    ("preproc_elif", Class::Preprocessor),
 ];
 
 /// How a node marks an executable line of the callable that owns it.
@@ -702,9 +739,7 @@ impl KindTable {
             return None;
         }
         let mut cursor = n.walk();
-        let expression = n
-            .named_children(&mut cursor)
-            .find(|c| c.kind() != "comment");
+        let expression = n.named_children(&mut cursor).find(|c| !is_extra(*c));
         expression.map(line)
     }
 
@@ -807,31 +842,31 @@ struct Owned {
 /// and lambda expression bodies that the callable owns, outside nested
 /// callables' line spans and outside conditional-compilation regions. A
 /// callable with no coverage point at all keeps absent coverage.
-pub(crate) fn complete_coverage(
+pub(crate) fn complete_coverage<'t>(
     kinds: &KindTable,
-    root: Node<'_>,
+    view: impl Into<View<'t>>,
     source: &str,
     cov: &CoverageIndex,
     items: &mut [Item],
 ) {
+    let view = view.into();
     let Some(conditional) = conditional_lines(source) else {
         return;
     };
     let mut done: HashMap<(usize, usize, String), Owned> = HashMap::new();
     let mut open: Vec<Owned> = Vec::new();
-    let mut stack = vec![(root, 0usize)];
-    let mut cursor = root.walk();
+    let mut stack = vec![(view.root(), 0usize)];
     while let Some((node, depth)) = stack.pop() {
         while open.last().is_some_and(|o| o.depth >= depth) {
             let owned = open.pop().expect("checked");
             done.insert(owned.key.clone(), owned);
         }
-        let start = node.start_position();
+        let start = view.start(node);
         if kinds.callable(node) {
             if let Some(parent) = open.last_mut() {
                 parent
                     .excluded
-                    .push((start.row + 1, node.end_position().row + 1));
+                    .push((start.row + 1, view.end(node).row + 1));
             }
             let mut lines = Vec::new();
             // A lambda's expression body is its executable line.
@@ -853,7 +888,7 @@ pub(crate) fn complete_coverage(
                 owner.lines.push(line);
             }
         }
-        let children: Vec<Node<'_>> = node.named_children(&mut cursor).collect();
+        let children = view.named_children(node);
         stack.extend(children.into_iter().rev().map(|c| (c, depth + 1)));
     }
     for owned in open {
@@ -908,9 +943,9 @@ pub(crate) enum Traversal {
 /// If it hits any limit, its items are discarded and the reference traversal runs
 /// instead, so the error, and which limit is reported first, stay the reference's.
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn collect(
+pub(crate) fn collect<'t>(
     kinds: &KindTable,
-    n: Node<'_>,
+    view: impl Into<View<'t>>,
     source: &str,
     file: &str,
     cov: Option<&CoverageIndex>,
@@ -918,15 +953,24 @@ pub(crate) fn collect(
     traversal_budget: usize,
     callable_budget: usize,
 ) -> Result<Traversal> {
+    let view = view.into();
     let len = out.len();
     let budgets = (traversal_budget, callable_budget);
     let mut nodes = Vec::new();
-    if single_pass(kinds, n, source, file, cov, out, &mut nodes, budgets).is_ok() {
-        seal(&nodes, &mut out[len..], source);
+    if single_pass(kinds, view, source, file, cov, out, &mut nodes, budgets).is_ok() {
+        seal(view, &nodes, &mut out[len..], source);
         return Ok(Traversal::SinglePass);
     }
     out.truncate(len);
-    collect_reference(n, source, file, cov, out, traversal_budget, callable_budget)?;
+    collect_reference(
+        view,
+        source,
+        file,
+        cov,
+        out,
+        traversal_budget,
+        callable_budget,
+    )?;
     Ok(Traversal::Reference)
 }
 
@@ -979,7 +1023,7 @@ impl Open {
 #[allow(clippy::too_many_arguments)]
 fn single_pass<'t>(
     kinds: &KindTable,
-    root: Node<'t>,
+    view: View<'t>,
     source: &str,
     file: &str,
     cov: Option<&CoverageIndex>,
@@ -990,8 +1034,8 @@ fn single_pass<'t>(
     // The cursor is rooted at `root`: it never moves to root's siblings or parent,
     // which ends the walk. Depth is tracked by hand because `TreeCursor::depth()`
     // is O(depth) and would make the walk quadratic on deep nesting.
-    let mut cursor = root.walk();
-    let mut scratch = root.walk();
+    let mut cursor = view.cursor(view.root());
+    let mut scratch = view.root().walk();
     let mut open: Vec<Open> = Vec::new();
     let mut scopes: Vec<Scope> = Vec::new();
     let mut visited = 0usize;
@@ -1007,7 +1051,7 @@ fn single_pass<'t>(
             if is_callable {
                 parent
                     .excluded
-                    .push((node.start_position().row + 1, node.end_position().row + 1));
+                    .push((view.start(node).row + 1, view.end(node).row + 1));
             } else {
                 parent.complexity = parent
                     .complexity
@@ -1021,14 +1065,14 @@ fn single_pass<'t>(
             let complexity = 1u32
                 .checked_add(kinds.decision(node, &mut scratch))
                 .ok_or(Exceeded)?;
-            let start = node.start_position();
+            let start = view.start(node);
             let name = callable_name(node, source);
             out.push(Item {
                 file: file.to_owned(),
                 kind: node.kind().to_owned(),
                 line: start.row + 1,
                 column: start.column + 1,
-                end_line: node.end_position().row + 1,
+                end_line: view.end(node).row + 1,
                 complexity: 0,
                 coverage: None,
                 crap: 0.0,
@@ -1091,7 +1135,7 @@ fn single_pass<'t>(
 
 /// Move to the first named node among the current node and its following
 /// siblings, passing over the node whose id is `skip`.
-fn seek_scored(cursor: &mut TreeCursor<'_>, skip: Option<usize>) -> bool {
+fn seek_scored(cursor: &mut Cursor<'_>, skip: Option<usize>) -> bool {
     loop {
         if !seek_named(cursor) {
             return false;
@@ -1106,7 +1150,7 @@ fn seek_scored(cursor: &mut TreeCursor<'_>, skip: Option<usize>) -> bool {
 }
 
 /// Move to the first named node among the current node and its following siblings.
-fn seek_named(cursor: &mut TreeCursor<'_>) -> bool {
+fn seek_named(cursor: &mut Cursor<'_>) -> bool {
     loop {
         if cursor.node().is_named() {
             return true;
@@ -1122,8 +1166,8 @@ fn seek_named(cursor: &mut TreeCursor<'_>) -> bool {
 /// It defines the budget semantics, including which limit is reported first, so
 /// [`collect`] falls back to it whenever the single pass hits a limit. Tests use it
 /// as the oracle for the single pass.
-fn collect_reference(
-    n: Node<'_>,
+fn collect_reference<'t>(
+    view: impl Into<View<'t>>,
     source: &str,
     file: &str,
     cov: Option<&CoverageIndex>,
@@ -1131,8 +1175,9 @@ fn collect_reference(
     traversal_budget: usize,
     callable_budget: usize,
 ) -> Result<()> {
+    let view = view.into();
     let len = out.len();
-    let mut pending = vec![(n, 0usize)];
+    let mut pending = vec![(view.root(), 0usize)];
     let mut callables = Vec::new();
     let mut scopes: Vec<Scope> = Vec::new();
     let mut visited = 0usize;
@@ -1143,9 +1188,9 @@ fn collect_reference(
         }
         // Pre-order: whatever is at or below this depth belongs to an earlier node.
         while scopes.pop_if(|scope| scope.depth >= depth).is_some() {}
-        let mut cursor = n.walk();
-        let children: Vec<_> = n
-            .named_children(&mut cursor)
+        let children: Vec<_> = view
+            .named_children(n)
+            .into_iter()
             .filter(|&child| !is_directive_condition(n, child))
             .collect();
         pending.extend(children.into_iter().rev().map(|child| (child, depth + 1)));
@@ -1164,15 +1209,15 @@ fn collect_reference(
                 fail!(ResourceLimit, "callable resource limit exceeded");
             }
             if !outer && callable(node) {
-                excluded.push((node.start_position().row + 1, node.end_position().row + 1));
+                excluded.push((view.start(node).row + 1, view.end(node).row + 1));
                 continue;
             }
             complexity = complexity
                 .checked_add(decision(node, source))
                 .context(ErrorKind::ResourceLimit, "complexity overflow")?;
-            let mut cursor = node.walk();
             stack.extend(
-                node.named_children(&mut cursor)
+                view.named_children(node)
+                    .into_iter()
                     .filter(|&child| !is_directive_condition(node, child))
                     .map(|child| (child, false)),
             );
@@ -1180,17 +1225,17 @@ fn collect_reference(
         // Exclude nested spans as intervals, never one allocation per source
         // line. Long overlapping local-function spans must not expand work.
         let ranges = merge_ranges(excluded);
-        let start = n.start_position().row + 1;
-        let end = n.end_position().row + 1;
+        let start = view.start(n).row + 1;
+        let end = view.end(n).row + 1;
         let coverage = cov.and_then(|c| span_coverage(c, start, end, &ranges));
         let missed = 1.0 - coverage.unwrap_or(0.0);
         let name = callable_name(n, source);
         out.push(Item {
             file: file.to_owned(),
             kind: n.kind().to_owned(),
-            line: n.start_position().row + 1,
-            column: n.start_position().column + 1,
-            end_line: n.end_position().row + 1,
+            line: view.start(n).row + 1,
+            column: view.start(n).column + 1,
+            end_line: view.end(n).row + 1,
             complexity,
             coverage,
             crap: f64::from(complexity).powi(2) * missed.powi(3) + f64::from(complexity),
@@ -1206,7 +1251,7 @@ fn collect_reference(
         callables.push(n);
         open_scope(&mut scopes, kind, Some(&name), n, source, depth);
     }
-    seal(&callables, &mut out[len..], source);
+    seal(view, &callables, &mut out[len..], source);
     Ok(())
 }
 #[cfg(test)]
@@ -1547,7 +1592,7 @@ class C<T> {
         }
         assert_eq!(scope_kind("identifier"), ScopeKind::None);
         let file_scoped = "file_scoped_namespace_declaration";
-        assert_eq!(scope_kind(file_scoped), ScopeKind::FileScoped);
+        assert_eq!(scope_kind(file_scoped), ScopeKind::Namespace);
         assert_ne!(language.id_for_node_kind(file_scoped, true), 0);
         let extension = "extension_declaration";
         assert_eq!(scope_kind(extension), ScopeKind::Type);
@@ -1555,8 +1600,9 @@ class C<T> {
     }
 
     #[test]
-    /// Started at a file-scoped namespace, a walk has no parent to bound the scope.
-    fn a_walk_rooted_at_a_file_scoped_namespace_opens_no_scope() {
+    /// A file-scoped namespace holds the declarations after it, so a walk that
+    /// starts at one scores them in its scope.
+    fn a_walk_rooted_at_a_file_scoped_namespace_scores_its_declarations() {
         let source = "namespace N;\nclass C { void F() { } }";
         let tree = parse(source);
         let namespace = tree.root_node().named_child(0).unwrap();
@@ -1573,7 +1619,8 @@ class C<T> {
             1000,
         )
         .unwrap();
-        assert!(items.is_empty());
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].scope, "N.C");
     }
 
     #[test]

@@ -2,6 +2,7 @@
 //!
 //! See "Excluding callables by attribute" in `docs/CONFIG.md` for the rules.
 
+use crate::branches::View;
 use crate::report::Item;
 use tree_sitter::{Node, Point};
 
@@ -41,15 +42,14 @@ fn excludes(attribute: Node<'_>, source: &str) -> bool {
 }
 
 /// Whether `node` is a declaration that carries the attribute. A list inside
-/// an `#if` is not a direct child, so a conditional attribute does not count.
-fn marked(node: Node<'_>, source: &str) -> bool {
+/// an `#if` does not count.
+fn marked<'t>(view: View<'t>, node: Node<'t>, source: &str) -> bool {
     let Some(target) = own_target(node.kind()) else {
         return false;
     };
-    let mut lists = node.walk();
-    let found = node
-        .named_children(&mut lists)
-        .filter(|list| list.kind() == "attribute_list")
+    view.named_children(node)
+        .into_iter()
+        .filter(|list| list.kind() == "attribute_list" && !view.is_conditional(*list))
         .any(|list| {
             let mut parts = list.walk();
             let parts: Vec<Node<'_>> = list.named_children(&mut parts).collect();
@@ -61,19 +61,18 @@ fn marked(node: Node<'_>, source: &str) -> bool {
                 && parts
                     .iter()
                     .any(|part| part.kind() == "attribute" && excludes(*part, source))
-        });
-    found
+        })
 }
 
 /// Spans of the outermost marked declarations, in source order and disjoint.
-fn marked_spans(root: Node<'_>, source: &str) -> Vec<(Point, Point)> {
+fn marked_spans(view: View<'_>, source: &str) -> Vec<(Point, Point)> {
     let mut spans = Vec::new();
-    let mut cursor = root.walk();
+    let mut cursor = view.cursor(view.root());
     loop {
         let node = cursor.node();
-        let found = marked(node, source);
+        let found = marked(view, node, source);
         if found {
-            spans.push((node.start_position(), node.end_position()));
+            spans.push((view.start(node), view.end(node)));
         }
         if !found && cursor.goto_first_child() {
             continue;
@@ -89,12 +88,16 @@ fn marked_spans(root: Node<'_>, source: &str) -> Vec<(Point, Point)> {
 /// Drop the items declared by, or anywhere inside, a declaration marked
 /// `[ExcludeFromCodeCoverage]`, and return how many were dropped. The items
 /// that stay keep their scores and baseline identities.
-pub(crate) fn drop_marked(root: Node<'_>, source: &str, items: &mut Vec<Item>) -> usize {
+pub(crate) fn drop_marked<'t>(
+    view: impl Into<View<'t>>,
+    source: &str,
+    items: &mut Vec<Item>,
+) -> usize {
     // Most files never name the attribute, so they skip the walk.
     if items.is_empty() || !source.contains(ATTRIBUTE) {
         return 0;
     }
-    let spans = marked_spans(root, source);
+    let spans = marked_spans(view.into(), source);
     let total = items.len();
     items.retain(|item| {
         let start = Point::new(item.line - 1, item.column - 1);
@@ -107,6 +110,7 @@ pub(crate) fn drop_marked(root: Node<'_>, source: &str, items: &mut Vec<Item>) -
 #[cfg(test)]
 mod tests {
     use super::drop_marked;
+    use crate::branches::Variants;
 
     /// Names of the callables kept from `source`, and the number dropped.
     fn kept(source: &str) -> (Vec<String>, usize) {
@@ -115,10 +119,12 @@ mod tests {
         parser.set_language(&language).unwrap();
         let tree = parser.parse(source, None).unwrap();
         assert!(!tree.root_node().has_error(), "invalid sample: {source}");
+        let all = Variants::read(source, tree, true, |text| parser.parse(text, None));
+        let joined = all.join();
         let mut items = Vec::new();
         crate::analysis::collect(
             &crate::analysis::KindTable::new(&language),
-            tree.root_node(),
+            joined.view(),
             source,
             "a.cs",
             None,
@@ -127,7 +133,7 @@ mod tests {
             1_000_000,
         )
         .unwrap();
-        let dropped = drop_marked(tree.root_node(), source, &mut items);
+        let dropped = drop_marked(joined.view(), source, &mut items);
         (items.into_iter().map(|i| i.name).collect(), dropped)
     }
 
