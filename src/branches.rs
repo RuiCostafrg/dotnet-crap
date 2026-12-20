@@ -160,6 +160,8 @@ struct Group {
     branches: Vec<Branch>,
     /// Start of the `#endif`, and its end without the line break.
     endif: Range<usize>,
+    /// Whether the branch read last is an `#else`, which must be the last one.
+    at_else: bool,
 }
 
 impl Group {
@@ -234,6 +236,7 @@ impl Variants {
                 return all;
             };
             for m in moves {
+                all.groups[m.group].at_else = directive_word(source, m.end).1 == "else";
                 at.remove(&m.start);
                 at.insert(m.end, At::Moved(m.group));
             }
@@ -252,7 +255,7 @@ impl Variants {
         at: &mut HashMap<usize, At>,
     ) -> (Vec<Move>, Vec<usize>) {
         struct Open {
-            group: usize,
+            group: Option<usize>,
             start: usize,
             text: usize,
             rest: Option<usize>,
@@ -270,6 +273,18 @@ impl Variants {
         for d in directives(trees[tree].root_node()) {
             match d.part {
                 Part::Invalid => invalid.push(d.start),
+                // Too deep to be joined: only its `#endif` is paired.
+                Part::If if open.len() >= MAX_DEPTH => {
+                    invalid.push(d.start);
+                    open.push(Open {
+                        group: None,
+                        start: d.start,
+                        text: d.node.end_byte(),
+                        rest: None,
+                        waits: false,
+                        added: false,
+                    });
+                }
                 Part::If => {
                     let (group, added) = match at.get(&d.start) {
                         // One left open by an error in an earlier tree has none yet.
@@ -279,16 +294,14 @@ impl Variants {
                             groups.push(Group {
                                 branches: Vec::new(),
                                 endif: 0..0,
+                                at_else: false,
                             });
                             (groups.len() - 1, true)
                         }
                     };
                     at.insert(d.start, At::Read(group));
-                    if open.len() == MAX_DEPTH {
-                        invalid.push(d.start);
-                    }
                     open.push(Open {
-                        group,
+                        group: Some(group),
                         start: d.start,
                         text: d.node.end_byte(),
                         rest: None,
@@ -297,6 +310,11 @@ impl Variants {
                     });
                 }
                 Part::Rest => match open.last_mut() {
+                    Some(Open { group: None, .. }) => {}
+                    // A branch after the `#else`.
+                    Some(Open { group: Some(g), .. }) if groups[*g].at_else => {
+                        invalid.push(d.start)
+                    }
                     Some(o) if o.rest.is_none() => o.rest = Some(d.start),
                     _ => invalid.push(d.start),
                 },
@@ -305,7 +323,8 @@ impl Variants {
                         invalid.push(d.start);
                         continue;
                     };
-                    let group = &mut groups[o.group];
+                    let Some(index) = o.group else { continue };
+                    let group = &mut groups[index];
                     let read = o.text..o.rest.unwrap_or(d.start);
                     if let Some(rest) = o.rest.filter(|_| !has_code(&text[read.clone()])) {
                         empty.push(rest);
@@ -324,7 +343,7 @@ impl Variants {
                         }
                         if !o.waits {
                             moves.push(Move {
-                                group: o.group,
+                                group: index,
                                 first: group.start(),
                                 start: o.start,
                                 end,

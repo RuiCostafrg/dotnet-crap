@@ -281,11 +281,16 @@ fn fingerprint<'t>(
     // The name of the directive whose `#` was just read.
     let mut directive: Option<&str> = None;
     let mut named = false;
+    // The end of the last directive's free text.
+    let mut covered = 0;
     'walk: loop {
         let node = cursor.node();
         let mut descend = true;
         let kind = node.kind();
-        if let Some(name) = directive.take() {
+        if node.start_byte() < covered {
+            // Text that the directive's free text took in.
+            descend = false;
+        } else if let Some(name) = directive.take() {
             // An `#else` was parsed as an `#if` with a made-up condition.
             descend = name != "else";
             named = descend;
@@ -301,8 +306,11 @@ fn fingerprint<'t>(
             token(&source.as_bytes()[range]);
             directive = Some(name);
         } else if kind == "preproc_arg" {
-            let text = &source[node.start_byte()..];
-            token(text.split('\n').next().unwrap_or(text).as_bytes());
+            let (texts, end) = directive_argument(&source.as_bytes()[node.start_byte()..]);
+            for text in texts {
+                token(text);
+            }
+            covered = node.start_byte() + end;
             descend = false;
         } else if kind == "string_content"
             && node
@@ -341,6 +349,44 @@ fn fingerprint<'t>(
         }
     }
     hex::encode(hasher.finalize())
+}
+
+/// The free text of a directive as grammars up to 0.24 cut it, from the start of
+/// `rest`: tokens that run to the line break, but over a `\` or `/` that ends a
+/// line, with `/* */` comments between them left out. Returns the tokens and
+/// where the text ends.
+fn directive_argument(rest: &[u8]) -> (Vec<&[u8]>, usize) {
+    let mut tokens = Vec::new();
+    let mut at = 0;
+    loop {
+        if rest[at..].starts_with(b"/*") {
+            let Some(close) = rest[at + 2..].windows(2).position(|w| w == b"*/") else {
+                return (tokens, rest.len());
+            };
+            at += close + 4;
+            while matches!(rest.get(at), Some(b' ' | b'\t' | b'\r')) {
+                at += 1;
+            }
+            continue;
+        }
+        let start = at;
+        while let Some(&byte) = rest.get(at) {
+            let next = rest.get(at + 1).copied();
+            at += match (byte, next) {
+                (b'\n', _) | (b'/', Some(b'*') | None) => break,
+                (b'/', Some(_)) => 2,
+                (b'\\', Some(b'\n')) => 2,
+                (b'\\', Some(b'\r')) if rest.get(at + 2) == Some(&b'\n') => 3,
+                _ => 1,
+            };
+        }
+        if at > start {
+            tokens.push(&rest[start..at]);
+        }
+        if !rest[at..].starts_with(b"/*") {
+            return (tokens, at);
+        }
+    }
 }
 
 /// Finish the identity of a file's callables, given their nodes in item order:
@@ -1503,6 +1549,33 @@ class C<T> {
         let tokens = "int ( int x ) { if ( x > 1 ) { return x + 1 ; } return 0 ; }";
         let expected = hex::encode(Sha256::digest(tokens.as_bytes()));
         assert_eq!(reference[0], expected);
+    }
+
+    #[test]
+    /// The free text of a directive is cut as grammars up to 0.24 cut it, so
+    /// baselines keep matching: over a `\` or `/` that ends its line, and
+    /// without its `/* */` comments.
+    fn fingerprints_cut_directive_text_as_before() {
+        let with =
+            |text: &str| fingerprints(&format!("class C {{ int M() {{\n{text}\nreturn 1; }} }}"));
+        // The continued line is part of the text, not a statement.
+        let continued = with("#region a\\\nX();\n#endregion");
+        assert_eq!(with("#region a\\\r\nX();\r\n#endregion").len(), 1);
+        assert_ne!(continued, with("#region a\\\n#endregion"));
+        assert_ne!(continued, with("#region a\\X();\n#endregion"));
+        assert_ne!(
+            with("#region a/\nX();\n#endregion"),
+            with("#region a/\n#endregion")
+        );
+        // Comments are left out, wherever they stand.
+        let plain = with("#region a\n#endregion");
+        assert_eq!(with("#region /* x */ a\n#endregion"), plain);
+        assert_eq!(with("#region a/*x*/\n#endregion"), plain);
+        assert_eq!(
+            with("#region a /* x\n#endregion */\n#endregion"),
+            with("#region a \n#endregion")
+        );
+        assert_ne!(with("#region a // x\n#endregion"), plain);
     }
 
     #[test]

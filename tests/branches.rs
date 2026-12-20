@@ -202,6 +202,23 @@ fn groups_nested_up_to_128_deep_are_scored_as_written() {
 }
 
 #[test]
+fn a_branch_after_the_else_is_a_syntax_error() {
+    for tail in ["#else\nint D() => 1;\n", "#elif Y\nint D() => 1;\n"] {
+        let source =
+            format!("class C {{\n#if X\nint A() => 1;\n#else\nint B() => 1;\n{tail}#endif\n}}\n");
+        let dir = tempfile::tempdir().unwrap();
+        write(dir.path(), &[("a.cs", &source)]);
+        let error = scan(&ScanOptions {
+            root: dir.path().to_path_buf(),
+            threshold: 1e9,
+            ..ScanOptions::default()
+        })
+        .unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::Syntax, "{source}");
+    }
+}
+
+#[test]
 fn directives_lost_in_a_syntax_error_are_an_error_not_a_crash() {
     // The verbatim string hides the `#else` of the first group from one text
     // and not from the next.

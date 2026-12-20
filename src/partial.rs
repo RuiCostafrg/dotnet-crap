@@ -39,23 +39,27 @@ pub(crate) fn keep_intact<'t>(joined: &'t Joined<'t>, items: Vec<Item>) -> (Vec<
             }
         }
     }
+    // Whether a misplaced group is in part of `node`. A group around all of it
+    // does not change it.
+    let misplaced_in = |node: Node<'_>| {
+        joined.misplaced().iter().any(|group| {
+            group.start < node.end_byte()
+                && group.end > node.start_byte()
+                && !(group.start <= node.start_byte() && group.end >= node.end_byte())
+        })
+    };
     let intact = |item: &Item| {
         let found = nodes.get(&(item.line, item.column, item.kind.as_str()));
         let Some(node) = found.copied().flatten() else {
             return false;
         };
-        // A group around the whole callable does not change it.
-        let holds = |group: &std::ops::Range<usize>| {
-            group.start < node.end_byte()
-                && group.end > node.start_byte()
-                && !(group.start <= node.start_byte() && group.end >= node.end_byte())
-        };
-        if node.has_error() || joined.misplaced().iter().any(holds) {
+        if node.has_error() || misplaced_in(node) {
             return false;
         }
         let mut ancestor = node.parent();
         while let Some(a) = ancestor {
-            if a.is_error() || a.has_error() && nodes.contains_key(&key(a)) {
+            let callable = nodes.contains_key(&key(a));
+            if a.is_error() || callable && (a.has_error() || misplaced_in(a)) {
                 return false;
             }
             ancestor = a.parent();
@@ -140,5 +144,16 @@ mod tests {
         );
         assert_eq!(kept, ["Ok"]);
         assert_eq!(dropped, 2);
+    }
+
+    #[test]
+    fn callables_nested_in_one_with_a_misplaced_directive_are_dropped() {
+        let (kept, dropped) = intact(
+            "class B {
+ int Bad() { return ) ; }
+             void M() { F(() => { void L() { } }\n#if X\n);\n#else\n;\n#endif\n }\n int N() => 1;\n}\n",
+        );
+        assert_eq!(kept, ["N"]);
+        assert_eq!(dropped, 4);
     }
 }

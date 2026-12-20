@@ -92,7 +92,9 @@ The trees are then scored as one, with the nodes of each branch in order.
 - A file whose groups have at most one branch is parsed once. Otherwise there is
   one more parse for each further branch of the longest chain, and a branch
   without code can take one more. A file with an `#else` takes about twice the
-  time of one without. The trees are held together while the file is scored.
+  time of one without. The trees are held together while the file is scored, so
+such a file uses memory for each of them, up to 64 trees. `--jobs` limits how
+many files are read at once, not this memory.
 - A file-scoped namespace inside an `#if` scopes the rest of its own branch, not
   the other branches and not what follows the `#endif`.
 - `[ExcludeFromCodeCoverage]` inside an `#if` is ignored
