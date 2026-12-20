@@ -357,6 +357,48 @@ abstract class C {
 }
 
 #[test]
+fn gate_compares_the_raw_score_when_the_displayed_score_equals_the_threshold() {
+    // Complexity 5 at 60% coverage is 6.6 on paper but 6.6000000000000005 as f64.
+    let dir = tempfile::tempdir().unwrap();
+    let source = "class C {\n int F(int a) {\n if (a == 1) a++;\n if (a == 2) a++;\n if (a == 3) a++;\n if (a == 4) a++;\n return a;\n }\n}\n";
+    fs::write(dir.path().join("a.cs"), source).unwrap();
+    let hash = hex::encode(Sha256::digest(source.as_bytes()));
+    let coverage = dir.path().join("coverage.json");
+    let evidence = serde_json::json!({"version":1,"files":{"a.cs":{
+        "sha256":hash,"lines":{"3":1,"4":1,"5":1,"6":0,"7":0}
+    }}});
+    fs::write(&coverage, evidence.to_string()).unwrap();
+    let scan = |threshold: &str, format: &str| {
+        run(
+            dir.path(),
+            &[
+                "--coverage",
+                coverage.to_str().unwrap(),
+                "--threshold",
+                threshold,
+                "--format",
+                format,
+                "--fail-on-score",
+            ],
+        )
+    };
+
+    let text = scan("6.6", "text");
+    assert_eq!(text.status.code(), Some(1));
+    let text = String::from_utf8(text.stdout).unwrap();
+    assert!(
+        text.contains("complexity=5 coverage=60.0% CRAP=6.60"),
+        "{text}"
+    );
+
+    let report: serde_json::Value = serde_json::from_slice(&scan("6.6", "json").stdout).unwrap();
+    let raw = report["functions"][0]["crap"].as_f64().unwrap();
+    assert!(raw > 6.6, "{raw}");
+    // The exact raw score is a tie, and ties pass.
+    assert_eq!(scan(&raw.to_string(), "json").status.code(), Some(0));
+}
+
+#[test]
 fn threshold_empty_missing_coverage_and_input_errors() {
     let dir = tempfile::tempdir().unwrap();
     assert!(run(dir.path(), &[]).status.success());
