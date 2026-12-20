@@ -1,22 +1,22 @@
 # Conditional compilation fallback
 
 `dotnet-crap` reads C# as written, with the Tree-sitter C# grammar
-(`tree-sitter-c-sharp` 0.24.0 plus unreleased upstream fixes; see
-[Grammar pin](#grammar-pin)). The grammar accepts preprocessor directives
-only around whole members or statements, so some valid C# fails to parse:
+(`tree-sitter-c-sharp` 0.25.0; see [Grammar pin](#grammar-pin)). Every branch of
+an `#if` is scored, whatever symbols a build would define. That works when each
+branch is made of whole members, statements or expressions, so some valid C#
+cannot be scored as written:
 
 1. An `#if` that splits a declaration or statement, such as a method header
    followed by `#if X { ... } #else ; #endif`.
-2. A directive on the last line with no trailing line break, such as a final
-   `#pragma warning restore 618`.
+2. A directive other than `#endif` on the last line with no trailing line
+   break, such as a final `#pragma warning restore 618`.
 3. File-based app directives: `#:sdk`, `#:package`, `#:property`.
 
-Grammar 0.24 additionally *accepts* some of the placements in 1, but builds a
-tree that is not what the compiler compiles: for the example above it produces
-a method with no body, the `#if` block holding the body. The scanner does not
-score that shape. A file counts as not parsing as written when its tree has
-errors **or** holds a conditional directive (`#if` with its `#elif` and
-`#else`) in a position the 0.23.5 grammar rejected; see
+The grammar accepts a directive anywhere, as it does a comment, so it reports no
+error for the first two. The scanner checks them itself: a file counts as not
+parsing as written when its tree has errors, when it has a directive the
+compiler rejects, **or** when it holds a conditional directive (`#if` with its
+`#elif` and `#else`) in a position grammar 0.23.5 rejected; see
 [Directive placement](#directive-placement).
 
 ## What the scanner does
@@ -80,6 +80,26 @@ listed as skipped, while every other error still fails the scan. A file that
 parses only through the fallback is then analysed like any other file, so it
 can report a resource-limit error instead of the syntax error.
 
+## Every branch is scored
+
+The grammar parses only the first branch of an `#if` as code and takes the rest,
+up to the `#endif`, as one token. The scanner parses the text again for the other
+branches: the branch just read is replaced by spaces and the next `#elif` or
+`#else` takes the place of the `#if`, until every branch has been read. All of
+these texts have the same length and lines, so positions are those of the file.
+The trees are then scored as one, with the nodes of each branch in order.
+
+- A file whose groups have at most one branch is parsed once. Otherwise there is
+  one more parse for each further branch of the longest chain, and a branch
+  without code can take one more. A file with an `#else` takes about twice the
+  time of one without. The trees are held together while the file is scored, so
+such a file uses memory for each of them, up to 64 trees. `--jobs` limits how
+many files are read at once, not this memory.
+- A file-scoped namespace inside an `#if` scopes the rest of its own branch, not
+  the other branches and not what follows the `#endif`.
+- `[ExcludeFromCodeCoverage]` inside an `#if` is ignored
+  ([CONFIG.md](CONFIG.md#excluding-callables-by-attribute)).
+
 ## Directive conditions add no decision points
 
 The compiler resolves `#if` and `#elif` conditions before the program runs, so
@@ -108,23 +128,28 @@ you want to score; a file's `#if` groups that parse as written are not affected.
 
 ## Directive placement
 
-The tree is walked once, and only when the source contains a `#` byte. Every
+The check runs only when the source contains a `#` byte. Every
 `#if` (and its `#elif`/`#else`) is checked against a table of the places
 grammar 0.23.5 allowed it, so a file whose `#if` groups surround whole
 members, statements or expressions is still scored as written, both branches
 included. The table lives in `src/placement.rs`; it was derived mechanically
-from 0.23.5's `node-types.json` (supertypes expanded) and checked against
-0.24.0 and the pinned upstream commit, which derive identical tables. Their extra placements are the ones that trigger the fallback:
+from 0.23.5's `node-types.json` (supertypes expanded). Every branch must be made
+of whole nodes at the same place in its tree. These placements trigger the fallback:
 
 - `#if` directly inside a method, constructor, destructor, operator,
   conversion operator, accessor or local function (a header followed by a body
   that differs per branch), inside a collection expression, or as an `else`
   branch inside an `if` statement's conditional;
 - a conditional block that directly holds a `,` or `;` (`{ 1, #if X 2, 3, #endif }`,
-  `c ? a : #if X b; #else d; #endif`), or that sits between initializer
-  elements without commas around it;
-- `#region`, `#pragma`, `#nullable`, `#line`, `#define`, `#undef`, `#error`
-  and `#warning` are accepted anywhere by both grammars and never trigger it.
+  `c ? a : #if X b; #else d; #endif`), or that is not the last element of an
+  initializer;
+- a branch that is not a whole operand, because an operator outside it binds
+  tighter than one inside it: `a || #if X b && c #endif` is scored as written,
+  `a || #if X b || c #endif` is not, as it means `(a || b) || c`;
+- a group directly inside a branch that holds attribute lists or enum members.
+
+`#region`, `#pragma`, `#nullable`, `#line`, `#define`, `#undef`, `#error` and
+`#warning` are accepted anywhere and never trigger it.
 
 A conditional nested in another conditional follows its enclosing one. The
 check is deliberately conservative: an unrecognised placement costs a second
@@ -133,6 +158,12 @@ such check, because the fallback blanks every directive line it reads as code.
 
 ## Limits
 
+- A file is scored as written up to 64 texts, so up to 64 branches in one chain,
+  and up to 128 nested `#if` groups. Beyond either it uses the fallback.
+- Inside an `#if`, a block comment or a verbatim or raw string that contains an
+  `#else`, `#elif` or `#endif` line of no group of its own is a syntax error:
+  the line ends the branch when the compiler skips it and is text when it does
+  not. The fallback then decides with `--define`.
 - Only `\n`, with an optional preceding `\r`, is a line break. A file with a
   lone `\r` or with U+0085, U+2028 or U+2029, which the compiler also treats as
   line breaks, declines the fallback.
@@ -170,55 +201,62 @@ such check, because the fallback blanks every directive line it reads as code.
   program that is not a file-based app, where the compiler rejects them.
   A file that fails to parse for another reason can therefore be scored
   through the fallback although the compiler would not build it.
-- Four grammar gaps that no directive causes are rewritten in place; see
-  [Grammar gaps](#grammar-gaps). Other gaps, such as an assignment to a
-  ref-returning call with no arguments (`R() = v;`), a call of something named
-  `async` (`async(x)`) or an `allows ref struct` not written with single
-  spaces, and non-UTF-8 sources are not addressed; those files still fail.
+- Three grammar gaps are rewritten in place; see [Grammar gaps](#grammar-gaps).
+  Other gaps, such as a call of something named `async` (`async(x)`), and
+  non-UTF-8 sources are not addressed; those files still fail.
 - While a file is resolved, its decoded and resolved texts are both held, so
   that file briefly uses twice its text.
 
 ## Grammar pin
 
-The grammar is pinned to upstream commit
-[`e3971fc`](https://github.com/tree-sitter/tree-sitter-c-sharp/commit/e3971fcb53bf5573a7e0d4ff6db46d2a77a4bf71),
-12 commits after the 0.24.0 release, because no later version has been
-published. Those commits let `with`, `partial` and `required` be identifiers
-and fix some generic-name, conditional-access and `out` declaration parses.
-On the five evaluated projects (GuardClauses, CsvHelper, eShopOnWeb,
-CleanArchitecture and Dapper), scanned with and without `--define NET`, the
-pin changed no existing complexity, callable location, SARIF fingerprint or
-baseline (body) fingerprint.
-CsvHelper's `RecordParser.cs` now parses. The pin moves to the next published
-release that keeps these results.
+Since 2.6.0 the grammar is the published `tree-sitter-c-sharp` 0.25.0. (2.2.0 to
+2.5.0 used the unreleased upstream commit `e3971fc`, 12 commits after 0.24.0.)
+0.25 keeps only one branch of an `#if` in its tree, which is why the scanner
+[reads the others itself](#every-branch-is-scored).
+
+The upgrade was compared with 2.5.0, scan-only, with and without `--define NET`,
+on the five evaluated projects (GuardClauses, CsvHelper, eShopOnWeb,
+CleanArchitecture and Dapper) and on Humanizer, Newtonsoft.Json, Polly, Serilog
+and LiteDB. No callable, location, complexity or baseline (body) fingerprint
+changed. On the files with an `#if` of nine more projects (Avalonia,
+BenchmarkDotNet, EF Core, MonoGame, NLog, NUnit, ServiceStack, SkiaSharp and
+xUnit), these were the only changes:
+
+- 262 callables in NLog and 18 in MonoGame have a lower complexity. 2.5.0 counted
+  the `&&` and `||` of an `#if` around an attribute list, against the rule
+  [above](#directive-conditions-add-no-decision-points). Their fingerprints did
+  not change, so a baseline still matches them.
+- One method in MonoGame has another fingerprint. In a raw string with several
+  `$`, as in `$$"""{{{x}}}"""`, braces beyond the number of `$` are text before a
+  hole. 2.5.0 read the hole as text too; its code is now scored.
+
+One more difference did not occur in these projects. In
+`#if X namespace A; ... #else namespace B; ... #endif`, 2.5.0 gave callables of
+the second branch the scope `A.B`. It is now `B`, so a baseline that lists such
+callables has to be written again.
 
 ## Grammar gaps
 
-Four valid C# forms are syntax errors in the pinned grammar:
+Three valid C# forms are syntax errors in grammar 0.25.0:
 
-- an assignment to a ref-returning call, such as `Unsafe.Add(ref x, i) = v;`
-  or `|=` (the grammar's assignment target has no invocation;
-  [tree-sitter-c-sharp#484](https://github.com/tree-sitter/tree-sitter-c-sharp/issues/484));
 - `and` as a pattern designation, such as `o is Foo and ? and.X : y`, which
   the grammar reads as the start of an `and` pattern;
 - `async` as a name at the start of an expression, such as
   `await async.CountAsync()` or `return async;`, which the grammar reads as the
   modifier;
-- the C# 13 `allows ref struct` anti-constraint, such as
-  `where T : IFoo, allows ref struct`.
+- the string `"@"`, alone or after blanks, inside an `#if` when a directive comes
+  before the next quote: the grammar reads its `@"` as the start of a verbatim
+  string.
 
-A file that does not parse is rewritten in place before it is reported: the
-argument parentheses of a call directly followed by an assignment operator
-become brackets, so the target is an element access, and an `and` directly
-followed by a token that cannot start a pattern (`)`, `]`, `}`, `;`, `,`,
-`&&`, `||`, `?`, `??`, `=>`, `:`, `==`, `!=`) becomes `an_`. An `async` that the
-modifier cannot be, because an operator, a closing bracket, `.`, `,`, `;`, `:`,
-`[`, `is`, `as`, `switch`, `in` or `with {` follows it, becomes `asyn_`. An
-`allows ref struct` that ends the constraint list of a `where` clause becomes
-the type name `allows_ref_struct`. String and character literals and comments
-are not rewritten. The rewrite keeps every byte offset
-and line, adds and removes no decision point, and is used only when the
-rewritten text parses without errors.
+In the last one, the `@` is replaced by `_` before the file is parsed. For the
+other two, a file that does not parse is rewritten in place before it is
+reported. An `and` directly followed by a token that cannot start a pattern
+(`)`, `]`, `}`, `;`, `,`, `&&`, `||`, `?`, `??`, `=>`, `:`, `==`, `!=`) becomes
+`an_`. An `async` that the modifier cannot be, because an operator, a closing
+bracket, `.`, `,`, `;`, `:`, `[`, `is`, `as`, `switch`, `in` or `with {` follows
+it, becomes `asyn_`. String and character literals and comments are not rewritten.
+The rewrite keeps every byte offset and line, adds and removes no decision point,
+and is used only when the rewritten text parses without errors.
 
 The attempts run in this order, and the first error-free tree is scored:
 
@@ -228,30 +266,13 @@ The attempts run in this order, and the first error-free tree is scored:
 2. the text with conditional compilation resolved;
 3. the resolved text, rewritten.
 
-The rewritten tree is scored against the text before rewriting, so callable
-names, signatures and baseline fingerprints read the tokens as written, as
-they will once the grammar accepts these forms.
+Callable names, signatures and baseline fingerprints are read from the text
+before rewriting, so they have the tokens as written.
 
-Three related forms are left alone, so a file that has one still fails:
+`async` followed by `(` is left alone, because `async(x)` starts like the lambda
+`async (x) => ...`, so a file that has it still fails.
 
-- an assignment to a call with no arguments (`R() = v;`), which has no
-  same-length element access;
-- `async` followed by `(`, because `async(x)` starts like the lambda
-  `async (x) => ...`;
-- an `allows ref struct` with other spacing, a line break or a comment between
-  its words. It is scored as one token, which has the fingerprint of the three
-  words only when single spaces separate them.
-
-On CsvHelper's `src` folder, the rewrite parses the last nine files the pinned
-grammar rejected (219 more callables, 247 with `--define NET`). On the other
-four evaluated projects, no callable, complexity or fingerprint changed. For
-the 143 recovered callables that contain no conditional directive and that
-upstream's development branch (`c2b15e9`, which accepts ref-return
-assignment) can parse, both give the same complexity.
-
-The `async` and `allows ref struct` rewrites parse CsvHelper's last two failing
-files, `tests/CsvHelper.Linq.Tests/AsyncTests.cs` and
-`bench/CsvHelper.Benchmarks/DataGenerator.cs` (79 more callables, with and
-without `--define NET`). Nothing else changed in the five projects. The 79 have
-the same lines and complexities when the two files are edited by hand to avoid
-both forms and scanned without the rewrites.
+2.3.0 to 2.5.0 also rewrote an assignment to a ref-returning call
+(`Unsafe.Add(ref x, i) = v;`) and the C# 13 `allows ref struct` anti-constraint.
+The grammar now parses both, including two forms the rewrites left alone: a call
+with no arguments (`R() = v;`) and `allows ref struct` with other spacing.

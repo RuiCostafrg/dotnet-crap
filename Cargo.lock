@@ -281,7 +281,7 @@ dependencies = [
 
 [[package]]
 name = "dotnet-crap"
-version = "2.5.0"
+version = "2.6.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -955,8 +955,9 @@ dependencies = [
 
 [[package]]
 name = "tree-sitter-c-sharp"
-version = "0.24.0"
-source = "git+https://github.com/tree-sitter/tree-sitter-c-sharp?rev=e3971fcb53bf5573a7e0d4ff6db46d2a77a4bf71#e3971fcb53bf5573a7e0d4ff6db46d2a77a4bf71"
+version = "0.25.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "21693507657ac083a43a7b00452521eef1760a54dbde80d9b1567367daa5257d"
 dependencies = [
  "cc",
  "tree-sitter-language",

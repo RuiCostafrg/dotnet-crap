@@ -300,13 +300,18 @@ fn unresolvable_files_keep_the_original_syntax_error() {
         "class C {\n int F()\n#if X\n { return 1; }\n",
         "class C {\n int F()\n#if X &&\n { return 1; }\n#else\n ;\n#endif\n}\n",
         "class C {\n int F()\n#ifdef X\n { return 1; }\n#endif\n}\n",
-        // Nothing to resolve or rewrite: a grammar limitation (assignment to a
-        // ref-returning call without arguments).
-        "class C { void M() { R() = 1; } }\n",
-        // Limitations of the same kind: a call that starts like a lambda, and
-        // a constraint that is not written with single spaces.
+        // Nothing to resolve or rewrite: a grammar limitation (a call that
+        // starts like a lambda).
         "class C { void M() { async(1); } }\n",
-        "class C<T> where T : allows  ref struct { }\n",
+        // Directives the grammar accepts but the compiler rejects.
+        "class C {\n#if X &&\n int F() => 1;\n#endif\n}\n",
+        "class C {\n#if (X\n int F() => 1;\n#endif\n}\n",
+        "class C {\n#if X Y\n int F() => 1;\n#endif\n}\n",
+        "class C {\n#if X\n int F() => 1;\n#else Y\n int G() => 1;\n#endif\n}\n",
+        "class C {\n#if X\n int F() => 1;\n#endif Y\n}\n",
+        "class C {\n int F() => 1;\n#frob\n}\n",
+        "class C {\n int F() => 1;\n#else\n}\n",
+        "class C {\n int F() => 1;\n#endif\n}\n",
     ] {
         let dir = tree(&[("Bad.cs", text)]);
         for defines in [&[][..], &["X"]] {

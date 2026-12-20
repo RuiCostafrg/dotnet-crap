@@ -2,13 +2,11 @@
 
 This document describes the callable forms scored by `dotnet-crap` and their
 limits. It covers syntax as written by the Tree-sitter C# grammar (`tree-sitter-c-sharp`
-0.24.0 plus the unreleased upstream fixes up to commit `e3971fc`; see
-[the grammar pin](PREPROCESSOR.md#grammar-pin)). It is not Roslyn semantics: overloads, generic constraints, and
+0.25.0; see [the grammar pin](PREPROCESSOR.md#grammar-pin)). It is not Roslyn semantics: overloads, generic constraints, and
 conversions are not resolved. Conditional-compilation symbols are applied only
 to files that do not parse as written ([conditional compilation](PREPROCESSOR.md)).
-Four valid forms the grammar rejects (assignment to a ref-returning call, `and`
-as a pattern designation, `async` as a name and the `allows ref struct`
-anti-constraint) are rewritten in place first
+Three valid forms the grammar rejects (`and` as a pattern designation, `async` as
+a name and the string `"@"` inside an `#if`) are rewritten in place first
 ([grammar gaps](PREPROCESSOR.md#grammar-gaps)).
 
 Complexity starts at 1 and adds one for each `if`, loop, `catch`, ternary,
