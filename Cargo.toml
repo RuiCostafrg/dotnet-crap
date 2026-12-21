@@ -20,7 +20,7 @@ ignore = "0.4"
 walkdir = "3"
 tempfile = "3"
 same-file = "1"
-roxmltree = "0.21"
+roxmltree = "0.21.3"
 
 [lints.rust]
 unsafe_code = "forbid"
