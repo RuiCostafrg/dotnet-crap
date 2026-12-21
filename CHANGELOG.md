@@ -1,5 +1,19 @@
 # Changelog
 
+## [2.6.1](https://github.com/RuiCostafrg/dotnet-crap/releases/tag/v2.6.1)
+
+- Cobertura reports are read with the rules of roxmltree 0.21.3. Reports it
+  rejects are now rejected too: a processing instruction named `xml` in any
+  case (such as `<?XML ...?>`), a character reference to a number that is not a
+  character, two `xmlns` attributes on one element, and more than 65,535
+  attributes on one element.
+- `--no-ignore`, `collect` and `--output` list files with walkdir 3. They keep at
+  most ten folders open at once, as before, so deep trees still work under a
+  low open-file limit. CI benchmarks measured scans up to 3% slower on small
+  synthetic inputs and within 1% on real repositories.
+- CI now proves the CRAP formula and the threshold gate in Lean and Verus and
+  replays them against the binary (`verification/`). Scores do not change.
+
 ## [2.6.0](https://github.com/RuiCostafrg/dotnet-crap/releases/tag/v2.6.0)
 
 - Move the Tree-sitter C# grammar from a pinned commit to the published 0.25.0.
