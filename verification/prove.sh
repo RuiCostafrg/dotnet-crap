@@ -31,5 +31,6 @@ grep -Fxq 'verification results:: 2 verified, 0 errors' "$work/verdict"
 
 lean="${ELAN_HOME:-$HOME/.elan}/toolchains/leanprover--lean4---v4.37.0/bin/lean"
 "$lean" -DwarningAsError=true --run verification/Score.lean > "$work/grid" || { cat "$work/grid" >&2; exit 1; }
-cargo build --locked --bin dotnet-crap
-python3 verification/replay.py "${CARGO_TARGET_DIR:-target}/debug/dotnet-crap" < "$work/grid"
+# A shared Cargo target can contain an identically named build from a different checkout.
+cargo build --locked --bin dotnet-crap --target-dir "$work/target"
+python3 verification/replay.py "$work/target/debug/dotnet-crap" < "$work/grid"
