@@ -1,6 +1,6 @@
 //! Streaming XML reader for Cobertura reports.
 //!
-//! The grammar, character classes and acceptance rules follow roxmltree 0.21
+//! The grammar, character classes and acceptance rules follow roxmltree 0.21.3
 //! with `allow_dtd: false` and no entity resolver, the configuration the
 //! importer used when it built a DOM. [`check`] accepts a report exactly when
 //! that parser would, without building a tree: it keeps the open-element stack,
@@ -358,7 +358,12 @@ impl<'a> Checker<'a> {
                 self.intern(Some(local), value)?;
             }
         } else if local == XMLNS {
-            if value == XML_URI || value == XMLNS_URI {
+            if value == XML_URI
+                || value == XMLNS_URI
+                || self.namespaces[self.own_namespaces..]
+                    .iter()
+                    .any(|ns| ns.name.is_none())
+            {
                 return Err(Malformed);
             }
             self.intern(None, value)?;
@@ -378,6 +383,10 @@ impl<'a> Checker<'a> {
     }
 
     fn start_tag_end(&mut self, open: bool) -> Res<()> {
+        // roxmltree 0.21.3 caps ordinary attributes before the quadratic scan.
+        if self.attributes.len() > u16::MAX as usize {
+            return Err(Malformed);
+        }
         // Reject two attributes with one expanded name, without allocating:
         // URIs are compared only when local names already match.
         for (index, &(prefix, local)) in self.attributes.iter().enumerate() {
@@ -646,11 +655,10 @@ fn parse_comment<'a, E: Events<'a>>(s: &mut Stream<'a>, events: &mut E) -> Resul
 
 /// `PI ::= '<?' PITarget (S (Char* - (Char* '?>' Char*)))? '?>'`
 fn parse_pi<'a, E: Events<'a>>(s: &mut Stream<'a>, events: &mut E) -> Result<(), E::Error> {
-    if s.starts_with(b"<?xml ") {
+    s.advance(2);
+    if s.consume_name()?.eq_ignore_ascii_case("xml") {
         return Err(Malformed.into());
     }
-    s.advance(2);
-    s.consume_name()?;
     s.skip_spaces();
     s.consume_chars(|s, c| !(c == '?' && s.starts_with(b"?>")))?;
     s.skip_string(b"?>")?;
@@ -900,7 +908,7 @@ impl<'a> Stream<'a> {
                 (self.consume_bytes(|b| b.is_ascii_digit()), 10)
             };
             let value = u32::from_str_radix(digits, radix).ok()?;
-            let c = char::from_u32(value).unwrap_or('\u{FFFD}');
+            let c = char::from_u32(value)?;
             if !is_xml_char(c) {
                 return None;
             }
