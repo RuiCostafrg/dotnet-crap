@@ -1,7 +1,6 @@
 //! Safe publication of rendered scan reports.
 use crate::error::{fail, ErrorKind, Result, ResultExt};
 use std::{io::Write, path::Path};
-use walkdir::WalkDir;
 
 /// Publish a rendered report after rejecting aliases to scan inputs and C# sources.
 ///
@@ -37,7 +36,7 @@ pub(crate) fn publish(
         }
         // Also protect ignored/generated/unselected sources. Do not follow
         // directory links while looking for aliases.
-        for entry in WalkDir::new(result.root()).follow_links(false) {
+        for entry in crate::selection::walk(result.root()) {
             let entry = entry.kind(ErrorKind::Io)?;
             if is_csharp_path(entry.path())
                 && entry.path().is_file()
