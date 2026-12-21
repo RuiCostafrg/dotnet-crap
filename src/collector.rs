@@ -13,7 +13,6 @@ use std::{
     process::{Command, ExitStatus},
     time::{Duration, Instant},
 };
-use walkdir::WalkDir;
 
 /// Collection policy. The caller is responsible for trusting the entire command
 /// and pinning its Coverlet dependency. No shell is inserted by this API.
@@ -322,7 +321,7 @@ fn is_report_name(name: &OsStr) -> bool {
 /// Find and sort fresh Cobertura reports, rejecting links and count mismatches.
 fn find_reports(results: &Path, expected: usize) -> Result<Vec<PathBuf>> {
     let mut reports = Vec::new();
-    for entry in WalkDir::new(results).follow_links(false) {
+    for entry in crate::selection::walk(results) {
         let entry = entry.kind(ErrorKind::Io)?;
         if entry.file_type().is_symlink() {
             fail!(

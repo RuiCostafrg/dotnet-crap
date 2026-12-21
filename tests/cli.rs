@@ -1282,3 +1282,26 @@ fn changed_since_scores_only_files_changed_from_the_merge_base() {
     let out = run(plain.path(), &["--changed-since", "main"]);
     assert_eq!(out.status.code(), Some(2), "{out:?}");
 }
+
+#[cfg(unix)]
+#[test]
+fn deep_walk_respects_a_small_file_descriptor_limit() {
+    let dir = tempfile::tempdir().unwrap();
+    let leaf = dir.path().join("d/".repeat(64));
+    fs::create_dir_all(&leaf).unwrap();
+    fs::write(leaf.join("a.cs"), "class C { int F() => 5; }").unwrap();
+    // An existing output exercises the alias check's second directory walk.
+    let report = dir.path().join("report.txt");
+    fs::write(&report, "").unwrap();
+    let result = Command::new("sh")
+        .args(["-c", r#"ulimit -n 40 && exec "$@""#, "scan"])
+        .arg(env!("CARGO_BIN_EXE_dotnet-crap"))
+        .arg("--root")
+        .arg(dir.path())
+        .args(["--no-ignore", "--fail-on-empty", "--output"])
+        .arg(&report)
+        .output()
+        .unwrap();
+    assert!(result.status.success(), "{result:?}");
+    assert!(fs::read_to_string(report).unwrap().contains("a.cs"));
+}

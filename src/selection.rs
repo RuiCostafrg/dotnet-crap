@@ -11,6 +11,12 @@ use std::{
 };
 use walkdir::WalkDir;
 
+/// Walk without following links and retain walkdir 2's bound of ten open
+/// directories. Walkdir 3 otherwise keeps a descriptor per ancestor.
+pub(crate) fn walk(root: &Path) -> WalkDir {
+    WalkDir::new(root).follow_links(false).max_open(10)
+}
+
 /// Whether a directory name is a build or VCS directory that is never scanned.
 fn is_excluded_dir_name(name: &str) -> bool {
     matches!(name, "bin" | "obj" | ".git")
@@ -160,16 +166,12 @@ pub(crate) fn select(
                 }
             }
         } else {
-            for entry in WalkDir::new(&candidate)
-                .follow_links(false)
-                .into_iter()
-                .filter_entry(|e| {
-                    let n = e.file_name().to_string_lossy();
-                    e.depth() == 0
-                        || !(e.file_type().is_symlink()
-                            || e.file_type().is_dir() && is_excluded_dir_name(n.as_ref()))
-                })
-            {
+            for entry in walk(&candidate).into_iter().filter_entry(|e| {
+                let n = e.file_name().to_string_lossy();
+                e.depth() == 0
+                    || !(e.file_type().is_symlink()
+                        || e.file_type().is_dir() && is_excluded_dir_name(n.as_ref()))
+            }) {
                 let e = entry.kind(ErrorKind::Io)?;
                 if e.file_type().is_file() {
                     keep(e.path())?;
