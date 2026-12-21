@@ -7,6 +7,7 @@
 
 ```json
 {
+  "$schema": "https://raw.githubusercontent.com/RuiCostafrg/dotnet-crap/main/schemas/config.v1.schema.json",
   "version": 1,
   "threshold": 10,
   "include": ["src/**"],
@@ -16,6 +17,7 @@
   "fail_on_empty": false,
   "skip_unparsed": false,
   "partial_unparsed": false,
+  "skip_coverage_excluded": false,
   "defines": ["NET10_0"],
   "baseline": "dotnet-crap-baseline.json"
 }
@@ -23,6 +25,7 @@
 
 | Field | Type | Meaning |
 | --- | --- | --- |
+| `$schema` | string | Location of the [JSON Schema](../schemas/config.v1.schema.json), so editors can complete and check the file. `dotnet-crap` never reads or fetches it. 2.5.0 or later; older versions reject it. |
 | `version` | integer, required | Must be `1`; anything else is rejected. |
 | `threshold` | number | Finite and `>= 0`. Scores strictly above it are violations. |
 | `include` | string list | Keep only files matching one of these globs. |
@@ -32,6 +35,7 @@
 | `fail_on_empty` | boolean | As `--fail-on-empty`. |
 | `skip_unparsed` | boolean | As `--skip-unparsed`. |
 | `partial_unparsed` | boolean | As `--partial-unparsed`. |
+| `skip_coverage_excluded` | boolean | As `--skip-coverage-excluded`. 2.5.0 or later. See [below](#excluding-callables-by-attribute). |
 | `defines` | string list | As `--define`. |
 | `baseline` | string | Baseline file to compare with, relative to the config file's directory. See [BASELINES.md](BASELINES.md). |
 
@@ -58,6 +62,7 @@ Explicit command line, then config file, then built-in default.
 | fail on empty | `--fail-on-empty` / `--no-fail-on-empty` | `fail_on_empty` | off |
 | skip unparsed | `--skip-unparsed` / `--no-skip-unparsed` | `skip_unparsed` | off |
 | partial unparsed | `--partial-unparsed` / `--no-partial-unparsed` | `partial_unparsed` | off |
+| skip coverage excluded | `--skip-coverage-excluded` / `--no-skip-coverage-excluded` | `skip_coverage_excluded` | off |
 | ignore files | `--no-ignore` | `respect_ignore_files` | on |
 | include / exclude / defines | `--include` / `--exclude` / `--define` | lists | empty |
 | baseline | `--baseline PATH` / `--no-baseline` | `baseline` | none |
@@ -86,3 +91,31 @@ leading `/` to anchor at the root. A file is kept when `include` is empty or it
 matches an include pattern, and it matches no exclude pattern. They apply to
 every selected file, including explicit file arguments. An invalid or blank
 pattern is an input error (exit 2) naming the pattern.
+
+## Excluding callables by attribute
+
+Coverage tools leave out code marked `[ExcludeFromCodeCoverage]`, so by default
+it is scored as uncovered. From 2.5.0, `--skip-coverage-excluded` (or
+`"skip_coverage_excluded": true`) leaves such callables out of the scan. It is
+off by default.
+
+- The attribute counts on a class, struct, record, method, constructor,
+  operator, conversion, destructor, property, indexer, event, accessor, local
+  function or lambda. Everything declared inside, nested types included, is left
+  out with it.
+- Callables left out are not listed and affect no policy: not the threshold,
+  `--require-coverage` or a baseline. If none remain, `--fail-on-empty` fails.
+  Every other callable keeps its score and baseline identity.
+- Text, JSON (`coverage_excluded`), XML and HTML reports give the number left
+  out when it is not zero. SARIF does not.
+
+Only the attribute's name is read, in the file being scored. It may be
+qualified, end in `Attribute`, or have arguments such as `Justification`.
+These forms are not recognized, and the code is scored as usual:
+
+- `[assembly: ExcludeFromCodeCoverage]`, which covers a whole project. Use
+  `--exclude` for its directory.
+- The attribute on another part of a `partial` type or member. Only the part
+  that carries it is left out; use `--exclude` for the other file.
+- A `using` alias with another name.
+- An attribute inside `#if`, which a build may not compile.

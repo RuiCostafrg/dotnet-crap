@@ -146,6 +146,10 @@ constraint. Since 2.4.0 both are rewritten too, so all of CsvHelper parses. The
 same comparison of 2.3.0 against 2.4.0 adds their 79 callables and changes
 nothing else.
 
+Since 2.6.0 the grammar is the published 0.25.0. The same comparison of 2.5.0
+against 2.6.0 changes nothing in the five projects. See
+[Grammar pin](PREPROCESSOR.md#grammar-pin) for what changed in others.
+
 ### Integration friction
 
 - **Coverlet must be referenced.** eShopOnWeb's three xUnit test projects did not

@@ -47,6 +47,8 @@ or now at or under the threshold. They never fail a run. Only entries whose file
 was scanned, or no longer exists, can be resolved: when a scan covers part of the
 tree (explicit paths, `--exclude`, `--changed-since`), entries for the files it
 left out are out of scope and are neither counted nor reported as absent in SARIF.
+Entries for callables that `--skip-coverage-excluded` leaves out do become
+`resolved`, because their file was scanned.
 `--write-baseline` cannot be combined with `--changed-since`, because a baseline
 records the whole selection.
 

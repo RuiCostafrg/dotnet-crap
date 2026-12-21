@@ -1,63 +1,53 @@
-//! Detects conditional-compilation directives that the 0.24 grammar accepts
-//! in a position the 0.23.5 grammar rejected.
+//! Where a conditional-compilation group may stand for its file to be scored as
+//! written.
 //!
 //! `docs/PREPROCESSOR.md` promises that a file that parses as written is scored
 //! as written and that only a file the parser rejects uses the conditional
-//! compilation fallback. Grammar 0.23.5 rejected an `#if` that splits a
-//! declaration (`int G()` then `#if X { return 1; } #else ; #endif`); 0.24.0
-//! accepts it and builds a `method_declaration` with no `body` field. Scoring
-//! that shape would silently change results, so [`misplaced_directive`] reports
-//! such a file and the caller treats it exactly like a file with a syntax error.
+//! compilation fallback. What "parses" means is fixed by the grammar the promise
+//! was made with, tree-sitter-c-sharp 0.23.5, where a conditional was a node
+//! that only some positions allowed. It rejected an `#if` that splits a
+//! declaration (`int G()` then `#if X { return 1; } #else ; #endif`). Later
+//! grammars accept a directive anywhere: 0.24 built a declaration without its
+//! body, and since 0.25 directives are extras, like comments, that the parser
+//! does not check at all. Scoring such a file as written would silently change
+//! results, so a group outside these tables sends it to the fallback, exactly
+//! like a file with a syntax error.
 //!
 //! # The allowlist
 //!
-//! A conditional directive (`preproc_if`, `preproc_if_in_attribute_list`) is
-//! *expected* only in the places 0.23.5 allowed it. The tables below were
-//! derived mechanically from `src/node-types.json` of tree-sitter-c-sharp
-//! 0.23.5: for every named node type that is not a supertype, take each
-//! `children` slot (unnamed, key `""`) and each `fields` entry (key = field
-//! name), expand supertypes (`statement`, `expression`, `declaration`, ...) to
-//! their concrete subtypes, and keep `(parent kind, slot)` when the expansion
-//! contains the directive kind. The same derivation over 0.24.0 yields a strict
-//! superset; the difference, which is deliberately absent from the tables, is
+//! `crate::branches` finds, for every branch of a group, the node that holds it
+//! and the nodes it is made of, and asks [`allows`]. The tables were derived
+//! mechanically from `src/node-types.json` of 0.23.5: for every named node type
+//! that is not a supertype, take each `children` slot (unnamed, key `""`) and
+//! each `fields` entry (key = field name), expand supertypes (`statement`,
+//! `expression`, `declaration`, ...) to their concrete subtypes, and keep
+//! `(parent kind, slot)` when the expansion contains `preproc_if`, or
+//! `preproc_if_in_attribute_list` for the second table. Three entries differ:
 //!
-//! * `preproc_if` as an unnamed child of `method_declaration`,
-//!   `constructor_declaration`, `destructor_declaration`,
-//!   `operator_declaration`, `conversion_operator_declaration`,
-//!   `accessor_declaration` and `local_function_statement` (a body or
-//!   constructor initializer that differs per branch);
-//! * `preproc_if` as an unnamed child of `if_statement` (the `else` lives inside
-//!   the block; 0.23.5 allowed only the `condition`, `consequence` and
-//!   `alternative` fields) and of `collection_expression`;
-//! * `preproc_if_in_attribute_list` in `extension_declaration` and
-//!   `receiver_parameter` (constructs 0.23.5 cannot parse at all).
+//! * 0.23.5's types also allow `expression_element`, the element of a collection
+//!   expression, but its parser rejected a conditional there, so it is left out;
+//! * `file_scoped_namespace_declaration` is added: up to 0.24 the declarations
+//!   after a file-scoped namespace were children of the `compilation_unit`;
+//! * `Name = value` in an attribute was an assignment inside its argument, and
+//!   is an argument with a name since 0.25, so [`allows`] takes a whole argument
+//!   of an attribute.
 //!
-//! Directives that are grammar extras in both versions (`#region`, `#pragma`,
-//! `#nullable`, `#line`, `#define`, `#undef`, `#error`, `#warning`) are
-//! accepted anywhere and are never checked.
+//! The tables keep kinds that 0.25 no longer has; they never match.
 //!
-//! Three shape rules complete the picture, because a position can be allowed in
-//! both versions while 0.24 accepts a body or a neighbour that 0.23.5 rejected:
+//! Other directives (`#region`, `#pragma`, `#nullable`, `#line`, `#define`,
+//! `#undef`, `#error`, `#warning`) are accepted anywhere and are never checked.
 //!
-//! * A conditional that is an element of an initializer must be delimited like
-//!   an expression, with `{` or `,` before it and `,` or `}` after it. 0.24
-//!   accepts it between elements with no comma (`{ 1, #if X #endif 2 }`).
-//! * A conditional block that directly holds a `,` or `;` token is new in 0.24
-//!   (`{ 1, #if X 2, 3, #endif }`, `c ? a : #if X b; #else d; #endif`). In
-//!   0.23.5 every block body was a whole node, so a bare separator never sat
-//!   inside it.
-//! * A directive nested directly in another conditional (`preproc_if`,
-//!   `preproc_elif` or `preproc_else` parent) is accepted whenever its
-//!   enclosing conditional was: 0.23.5 allowed nesting in every body that
-//!   itself held statements, members or expressions, and rejected it in the two
-//!   bodies that cannot hold a conditional (an enum member and an attribute
-//!   list), where both versions report an error and the fallback runs anyway.
-//!   The outermost conditional of a chain is what is checked against the table.
+//! Further shape rules complete the picture:
+//!
+//! * A branch is made of whole nodes: a separator (`{ 1, #if X 2, 3, #endif }`)
+//!   or one token of a construct never made up a branch.
+//! * A group in an initializer must be its last element, after `{` or `,`.
+//! * A group nested in an enum member or attribute list group is rejected.
 //!
 //! Anything not covered here needs the fallback, so an unknown placement can
 //! only cost a second parse, never a wrongly shaped score.
 
-use tree_sitter::{Node, TreeCursor};
+use tree_sitter::Node;
 
 /// `(parent kind, field name)` slots, sorted, where 0.23.5 allowed `preproc_if`.
 /// An empty field name is an unnamed child.
@@ -87,7 +77,7 @@ const IF_SLOTS: &[(&str, &str)] = &[
     ("element_access_expression", "expression"),
     ("enum_member_declaration", "value"),
     ("enum_member_declaration_list", ""),
-    ("expression_element", ""),
+    ("file_scoped_namespace_declaration", ""),
     ("fixed_statement", ""),
     ("for_statement", "body"),
     ("for_statement", "condition"),
@@ -181,111 +171,40 @@ const ATTRIBUTE_LIST_PARENTS: &[&str] = &[
     "type_parameter",
 ];
 
-/// Whether `source` holds a conditional directive that a 0.24 tree accepts in a
-/// position 0.23.5 did not. A tree that has errors is not a candidate; the
-/// caller already sends it to the fallback.
-///
-/// One pass over the tree, skipped entirely when the text has no `#` byte.
-pub(crate) fn misplaced_directive(root: Node<'_>, source: &str) -> bool {
-    if !source.as_bytes().contains(&b'#') {
-        return false;
-    }
-    let mut cursor = root.walk();
-    loop {
-        let node = cursor.node();
-        let kind = node.kind();
-        if kind.starts_with("preproc_") {
-            if is_conditional(kind) {
-                if misplaced(&cursor) {
-                    return true;
-                }
-            } else {
-                // `#region`, `#pragma`, ... hold only their argument.
-                if !advance_past(&mut cursor) {
-                    return false;
-                }
-                continue;
-            }
-        }
-        if cursor.goto_first_child() {
-            continue;
-        }
-        if !advance_past(&mut cursor) {
-            return false;
-        }
-    }
+/// Whether 0.23.5 allowed a conditional among the attribute lists of a `parent`.
+pub(crate) fn allows_attributes(parent: &str) -> bool {
+    ATTRIBUTE_LIST_PARENTS.binary_search(&parent).is_ok()
 }
 
-/// Move to the next sibling, climbing as needed. `false` at the end of the tree.
-fn advance_past(cursor: &mut TreeCursor<'_>) -> bool {
-    loop {
-        if cursor.goto_next_sibling() {
-            return true;
-        }
-        if !cursor.goto_parent() {
-            return false;
-        }
+/// Whether 0.23.5 allowed a conditional in `field` of a `parent` node with
+/// `nodes` as one branch; no nodes for a group whose branches are all empty.
+pub(crate) fn allows(parent: &str, field: &str, nodes: &[Node<'_>]) -> bool {
+    if !nodes.is_empty() && nodes.iter().all(|n| n.kind() == "attribute_list") {
+        return field.is_empty() && allows_attributes(parent);
     }
-}
-
-fn is_conditional(kind: &str) -> bool {
-    matches!(
-        kind,
-        "preproc_if" | "preproc_elif" | "preproc_else" | "preproc_if_in_attribute_list"
-    )
-}
-
-/// Whether the conditional the cursor is on sits in a slot, or holds a body,
-/// that 0.23.5 rejected.
-fn misplaced(cursor: &TreeCursor<'_>) -> bool {
-    let node = cursor.node();
-    let field = cursor.field_name().unwrap_or("");
-    let Some(parent) = node.parent() else {
-        return true;
+    if let ("attribute_argument_list", "", [argument]) = (parent, field, nodes) {
+        let mut cursor = argument.walk();
+        let named = argument.children(&mut cursor).any(|n| n.kind() == ":");
+        return argument.kind() == "attribute_argument" && !named;
+    }
+    // A token of its own (`,`, `;`, `{`, `else`, `=`) and these parts of a
+    // declaration never made up a branch.
+    let whole = |n: &Node<'_>| {
+        n.is_named()
+            && !matches!(
+                n.kind(),
+                "attribute_list" | "modifier" | "arrow_expression_clause"
+            )
     };
-    let parent_kind = parent.kind();
-    let slot_ok = match node.kind() {
-        // Branches hang off their conditional through `alternative`.
-        "preproc_elif" | "preproc_else" => field == "alternative" && is_conditional(parent_kind),
-        "preproc_if_in_attribute_list" => {
-            field.is_empty() && ATTRIBUTE_LIST_PARENTS.binary_search(&parent_kind).is_ok()
-        }
-        // A nested conditional is judged by the one enclosing it.
-        _ if matches!(parent_kind, "preproc_if" | "preproc_elif" | "preproc_else") => true,
-        _ => IF_SLOTS.binary_search(&(parent_kind, field)).is_ok(),
-    };
-    !slot_ok
-        || holds_separator(node)
-        || (parent_kind == "initializer_expression" && !separated_element(node))
-}
-
-/// Whether a conditional that is an element of an initializer is delimited like
-/// an expression: `{` or `,` before it and `,` or `}` after it, comments aside.
-/// 0.23.5 needed the commas outside the conditional; 0.24.0 lets it stand
-/// between elements without them (`{ 1, #if X #endif 2 }`).
-fn separated_element(node: Node<'_>) -> bool {
-    let mut before = node.prev_sibling();
-    while let Some(s) = before.filter(|s| s.kind() == "comment") {
-        before = s.prev_sibling();
-    }
-    let mut after = node.next_sibling();
-    while let Some(s) = after.filter(|s| s.kind() == "comment") {
-        after = s.next_sibling();
-    }
-    before.is_some_and(|s| matches!(s.kind(), "{" | ","))
-        && after.is_some_and(|s| matches!(s.kind(), "," | "}"))
-}
-
-/// Whether a bare `,` or `;` is a direct child of the conditional.
-fn holds_separator(node: Node<'_>) -> bool {
-    (0..node.child_count())
-        .filter_map(|i| node.child(i))
-        .any(|c| !c.is_named() && matches!(c.kind(), "," | ";"))
+    IF_SLOTS.binary_search(&(parent, field)).is_ok()
+        && (field.is_empty() || nodes.len() == 1)
+        && nodes.iter().all(whole)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::branches::Variants;
     use tree_sitter::Parser;
 
     fn tree(source: &str) -> tree_sitter::Tree {
@@ -303,7 +222,14 @@ mod tests {
             !tree.root_node().has_error(),
             "fixture must parse: {source}"
         );
-        misplaced_directive(tree.root_node(), source)
+        misplaced(source, tree)
+    }
+
+    fn misplaced(source: &str, first: tree_sitter::Tree) -> bool {
+        let all = Variants::read(source, first, true, |text| Some(tree(text)));
+        assert!(!all.has_error(), "every branch must parse: {source}");
+        let joined = all.join();
+        !joined.misplaced().is_empty()
     }
 
     #[test]
@@ -449,18 +375,5 @@ mod tests {
         let resolved = crate::preprocess::resolve(source, &Default::default()).expect("resolves");
         assert!(!resolved.contains('#'));
         assert!(!misplaced_in(&resolved));
-    }
-
-    #[test]
-    fn a_source_without_hash_skips_the_walk() {
-        let source = "class B { int G() { return 1; } }";
-        assert!(!misplaced_directive(tree(source).root_node(), source));
-        // Even a tree that would be flagged is not looked at without a `#`.
-        let flagged = "class B {\n int G()\n#if X\n { return 1; }\n#else\n ;\n#endif\n}\n";
-        assert!(misplaced_directive(tree(flagged).root_node(), flagged));
-        assert!(!misplaced_directive(
-            tree(flagged).root_node(),
-            "no directive"
-        ));
     }
 }

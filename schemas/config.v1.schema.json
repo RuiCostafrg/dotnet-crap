@@ -5,6 +5,7 @@
   "description": "Project configuration read from <root>/dotnet-crap.json or --config. Unknown keys are rejected; a null value is the same as an absent key.",
   "type": "object",
   "properties": {
+    "$schema": { "type": ["string", "null"], "description": "Location of this schema, for editors. dotnet-crap never reads or fetches it." },
     "version": { "const": 1, "description": "Must be 1." },
     "threshold": { "type": ["number", "null"], "minimum": 0, "description": "Scores strictly above this fail. Finite and nonnegative." },
     "include": { "type": ["array", "null"], "items": { "type": "string" }, "description": "Keep only files matching one of these root-relative globs." },
@@ -14,6 +15,7 @@
     "fail_on_empty": { "type": ["boolean", "null"], "description": "As --fail-on-empty." },
     "skip_unparsed": { "type": ["boolean", "null"], "description": "As --skip-unparsed." },
     "partial_unparsed": { "type": ["boolean", "null"], "description": "As --partial-unparsed." },
+    "skip_coverage_excluded": { "type": ["boolean", "null"], "description": "As --skip-coverage-excluded." },
     "defines": { "type": ["array", "null"], "items": { "type": "string" }, "description": "Conditional compilation symbols, as --define." },
     "baseline": { "type": ["string", "null"], "description": "Baseline file, relative to the config file's directory." }
   },

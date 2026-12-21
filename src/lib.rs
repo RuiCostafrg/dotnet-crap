@@ -14,6 +14,7 @@
 //! # Ok::<(), dotnet_crap::Error>(())
 //! ```
 use crate::error::{fail, OptionExt, ResultExt};
+use branches::Variants;
 use sha2::{Digest, Sha256};
 use std::{
     borrow::Cow,
@@ -30,6 +31,8 @@ mod analysis;
 pub mod baseline;
 /// Files changed since a Git revision.
 mod changed;
+/// Callables marked `[ExcludeFromCodeCoverage]`.
+mod coverage_exclusion;
 /// Native coverage schema, reading and validation.
 mod evidence;
 // Same-length rewrites for valid C# the pinned grammar rejects.
@@ -91,6 +94,11 @@ pub struct ScanOptions {
     /// `Report::partial` with the number of callables left unscored. Takes
     /// precedence over `skip_unparsed`. Defaults to `false`.
     pub partial_unparsed: bool,
+    /// Leave out every callable that is marked `[ExcludeFromCodeCoverage]` or
+    /// declared inside a marked member or type. Only the attribute's name in
+    /// the same file is read. Left-out callables affect no policy and are
+    /// counted in `Report::coverage_excluded`. Defaults to `false`.
+    pub skip_coverage_excluded: bool,
     /// Honor `.gitignore` and `.ignore` files at the root and below while
     /// walking directories. Files named explicitly in `paths` are still
     /// selected. Defaults to `true`; `false` disables ignore files entirely.
@@ -128,6 +136,7 @@ impl Default for ScanOptions {
             defines: Vec::new(),
             skip_unparsed: false,
             partial_unparsed: false,
+            skip_coverage_excluded: false,
             respect_ignore_files: true,
             include: Vec::new(),
             exclude: Vec::new(),
@@ -280,6 +289,7 @@ pub use report::{
 };
 pub(crate) use source::decode_source;
 /// Strict Cobertura line-evidence importer.
+mod branches;
 pub mod cobertura;
 /// Explicit trusted-process collection, separate from pure scanning.
 pub mod collector;
@@ -323,6 +333,8 @@ struct FileScan {
     skipped: Option<SkippedFile>,
     /// Set when the file did not parse and only its intact callables were scored.
     partial: Option<PartialFile>,
+    /// Callables left out because of `[ExcludeFromCodeCoverage]`.
+    coverage_excluded: usize,
 }
 
 /// Shared [`scan`] body; with `want_sources`, also returns facts for each
@@ -406,6 +418,7 @@ fn scan_impl(
         want_lines: want_sources,
         skip_unparsed: args.skip_unparsed,
         partial_unparsed: args.partial_unparsed,
+        skip_coverage_excluded: args.skip_coverage_excluded,
         budget,
     };
     let scanned = par::ordered_map(
@@ -418,12 +431,14 @@ fn scan_impl(
     let mut items = Vec::new();
     let mut skipped = Vec::new();
     let mut partial = Vec::new();
+    let mut coverage_excluded = 0;
     let mut source_hashes = Vec::with_capacity(scanned.len());
     let mut sources = Vec::new();
     for mut file in scanned {
         items.append(&mut file.items);
         skipped.extend(file.skipped.take());
         partial.extend(file.partial.take());
+        coverage_excluded += file.coverage_excluded;
         if want_sources {
             sources.push(ScannedSource {
                 path: file.path.clone(),
@@ -476,6 +491,7 @@ fn scan_impl(
         files_scanned: files.len(),
         skipped,
         partial,
+        coverage_excluded,
         coverage_complete,
         functions: items,
         failed: false,
@@ -556,7 +572,16 @@ struct FileContext<'a> {
     want_lines: bool,
     skip_unparsed: bool,
     partial_unparsed: bool,
+    skip_coverage_excluded: bool,
     budget: &'a par::ByteBudget,
+}
+
+/// How a file that did not parse as written was parsed after all.
+enum Reparsed {
+    /// Its own text with grammar gaps rewritten, every branch included.
+    Written(Variants),
+    /// The text with conditional compilation resolved, and its tree.
+    Resolved(String, tree_sitter::Tree),
 }
 
 impl FileContext<'_> {
@@ -591,16 +616,18 @@ impl FileContext<'_> {
                 "source path contains characters unsupported by native coverage: {relative}"
             );
         }
+        let hidden = grammar_gaps::hide_lone_at_signs(&source);
+        let text = hidden.as_deref().unwrap_or(&source);
         let tree = parser
-            .parse(&source, None)
+            .parse(text, None)
             .context(ErrorKind::Source, "parser failed")?;
         #[cfg(test)]
         work::count(work::Unit::Parse);
-        // Files that parse as written are scored from their own text. Only a
-        // file whose parse failed, or whose tree holds a conditional directive
-        // in a position the 0.23.5 grammar rejected (an `#if` that splits a
-        // declaration, which grammar 0.24.x accepts as a body-less method),
-        // pays for conditional-compilation resolution and a second parse; the
+        // Files that parse as written are scored from their own text, every
+        // branch of their `#if` groups included. Only a file whose parse
+        // failed, or that holds a group in a position the 0.23.5 grammar
+        // rejected (an `#if` that splits a declaration), pays for
+        // conditional-compilation resolution and another parse; the
         // resolved text keeps every byte offset and line. While resolving, the
         // decoded and resolved texts are both held, so a fallback file briefly
         // uses twice its text against one admission.
@@ -609,24 +636,25 @@ impl FileContext<'_> {
         // directives are gone and whose kept branches may not be the ones the
         // build compiled.
         let mut resolved_text = false;
-        let (source, tree) = if tree.root_node().has_error()
-            || placement::misplaced_directive(tree.root_node(), &source)
-        {
-            let reparsed = self.reparse(parser, &source, &tree);
-            // Partial scoring reads the original tree of a file with errors.
-            let original = (self.partial_unparsed && tree.root_node().has_error()).then_some(tree);
+        let written = self.read_branches(parser, text, tree);
+        let (source, written) = if !written.has_error() && written.join().misplaced().is_empty() {
+            (source, written)
+        } else {
+            let reparsed = self.reparse(parser, &source, text, &written);
+            // Partial scoring reads the original trees of a file with errors.
+            let original = (self.partial_unparsed && written.has_error()).then_some(written);
             match reparsed {
-                // A grammar gap in the text as written: the rewritten tree is
+                // A grammar gap in the text as written: the rewritten trees are
                 // scored against the text as written.
-                Some((None, rewritten)) => {
+                Some(Reparsed::Written(rewritten)) => {
                     drop(original);
                     (source, rewritten)
                 }
-                Some((Some(resolved), tree)) => {
+                Some(Reparsed::Resolved(resolved, tree)) => {
                     drop(original);
                     drop(source);
                     resolved_text = true;
-                    (resolved, tree)
+                    (resolved, Variants::single(tree))
                 }
                 // With partial scoring, the original tree is scored and only
                 // its intact callables are kept below.
@@ -654,13 +682,14 @@ impl FileContext<'_> {
                             message: format!("invalid C# syntax in {relative}"),
                         }),
                         partial: None,
+                        coverage_excluded: 0,
                     });
                 }
                 None => fail!(Syntax, "invalid C# syntax in {relative}"),
             }
-        } else {
-            (source, tree)
         };
+        let joined = written.join();
+        let tree = joined.view();
         let cov = self.coverage.and_then(|c| c.files.get(&relative));
         let line_count = (cov.is_some() || self.want_lines).then(|| source.lines().count());
         if let Some(c) = cov {
@@ -676,7 +705,7 @@ impl FileContext<'_> {
         let mut items = Vec::new();
         analysis::collect(
             self.kinds,
-            tree.root_node(),
+            tree,
             &source,
             &relative,
             points.as_ref(),
@@ -686,11 +715,10 @@ impl FileContext<'_> {
         )?;
         // Executable lines are derived only from text as written.
         if let (Some(points), false) = (&points, resolved_text) {
-            analysis::complete_coverage(self.kinds, tree.root_node(), &source, points, &mut items);
+            analysis::complete_coverage(self.kinds, tree, &source, points, &mut items);
         }
         let partial = partial.map(|message| {
-            let (kept, unscored) =
-                partial::keep_intact(tree.root_node(), &source, items.split_off(0));
+            let (kept, unscored) = partial::keep_intact(&joined, items.split_off(0));
             items = kept;
             PartialFile {
                 path: relative.clone(),
@@ -698,6 +726,11 @@ impl FileContext<'_> {
                 unscored,
             }
         });
+        let coverage_excluded = if self.skip_coverage_excluded {
+            coverage_exclusion::drop_marked(tree, &source, &mut items)
+        } else {
+            0
+        };
         Ok(FileScan {
             path: path.to_path_buf(),
             hash,
@@ -705,27 +738,50 @@ impl FileContext<'_> {
             items,
             skipped: None,
             partial,
+            coverage_excluded,
+        })
+    }
+
+    /// Parse every branch of `source` that its own tree leaves out. A further
+    /// text that has errors is rewritten when that helps; its own tree is not.
+    fn read_branches(
+        &self,
+        parser: &mut TsParser,
+        source: &str,
+        tree: tree_sitter::Tree,
+    ) -> Variants {
+        // Only partial scoring reads trees with errors.
+        Variants::read(source, tree, self.partial_unparsed, |text| {
+            let tree = parser.parse(text, None)?;
+            #[cfg(test)]
+            work::count(work::Unit::Parse);
+            if !tree.root_node().has_error() {
+                return Some(tree);
+            }
+            Some(Self::reparse_rewritten(parser, text, tree.root_node()).unwrap_or(tree))
         })
     }
 
     /// Parse a source that did not parse as written again: first with the
     /// grammar gaps of its own text rewritten, then with conditional
-    /// compilation resolved, then resolved and rewritten. Returns the resolved
-    /// text the tree is scored against (`None`: the text as written) and an
-    /// error-free tree; `None` means the original syntax error stands.
+    /// compilation resolved, then resolved and rewritten. `None` means the
+    /// original syntax error stands.
+    /// `text` is the source as it was parsed.
     fn reparse(
         &self,
         parser: &mut TsParser,
         source: &str,
-        tree: &tree_sitter::Tree,
-    ) -> Option<(Option<String>, tree_sitter::Tree)> {
-        if tree.root_node().has_error() {
-            // A rewritten tree must also pass the placement check that the
+        text: &str,
+        written: &Variants,
+    ) -> Option<Reparsed> {
+        if written.root().has_error() {
+            // The rewritten trees must also pass the placement check that the
             // text as written is held to.
-            if let Some(rewritten) = Self::reparse_rewritten(parser, source, tree)
-                .filter(|t| !placement::misplaced_directive(t.root_node(), source))
-            {
-                return Some((None, rewritten));
+            if let Some(tree) = Self::reparse_rewritten(parser, text, written.root()) {
+                let all = self.read_branches(parser, text, tree);
+                if !all.has_error() && all.join().misplaced().is_empty() {
+                    return Some(Reparsed::Written(all));
+                }
             }
         }
         let resolved = preprocess::resolve(source, self.defines)?;
@@ -734,11 +790,11 @@ impl FileContext<'_> {
         #[cfg(test)]
         work::count(work::Unit::Parse);
         let tree = if tree.root_node().has_error() {
-            Self::reparse_rewritten(parser, &resolved, &tree)?
+            Self::reparse_rewritten(parser, &resolved, tree.root_node())?
         } else {
             tree
         };
-        Some((Some(resolved), tree))
+        Some(Reparsed::Resolved(resolved, tree))
     }
 
     /// Parse `text` again with its grammar gaps rewritten, keeping only an
@@ -746,9 +802,9 @@ impl FileContext<'_> {
     fn reparse_rewritten(
         parser: &mut TsParser,
         text: &str,
-        tree: &tree_sitter::Tree,
+        root: tree_sitter::Node<'_>,
     ) -> Option<tree_sitter::Tree> {
-        let rewritten = grammar_gaps::rewrite(tree.root_node(), text)?;
+        let rewritten = grammar_gaps::rewrite(root, text)?;
         let tree = parser.parse(&rewritten, None)?;
         #[cfg(test)]
         work::count(work::Unit::Parse);
@@ -1035,7 +1091,7 @@ mod tests {
             "class A {\n#if X\n int F() { return 1; }\n#endif\n}\n",
         )
         .unwrap();
-        // Fails as written, parses once resolved: two parses.
+        // Splits a declaration: one parse per branch, and one once resolved.
         fs::write(
             dir.path().join("b.cs"),
             "class B {\n int G()\n#if X\n { return 1; }\n#else\n ;\n#endif\n}\n",
@@ -1049,7 +1105,7 @@ mod tests {
                 ..options(dir.path(), 1)
             })
             .unwrap();
-            assert_eq!(work::take(), [4, 4, 2, 3]);
+            assert_eq!(work::take(), [4, 4, 2, 4]);
             assert_eq!(result.report().functions[0].name, "F");
             hashes.push(result.source_hashes);
         }
@@ -1068,6 +1124,6 @@ mod tests {
         work::take();
         let error = scan(&options(dir.path(), 1)).unwrap_err();
         assert_eq!(error.to_string(), "invalid C# syntax in c.cs");
-        assert_eq!(work::take(), [3, 3, 3, 4]);
+        assert_eq!(work::take(), [3, 3, 3, 5]);
     }
 }

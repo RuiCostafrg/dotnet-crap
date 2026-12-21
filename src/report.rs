@@ -123,6 +123,10 @@ pub struct Report {
     /// in scan order.
     #[serde(rename = "partial_files", skip_serializing_if = "Vec::is_empty")]
     pub partial: Vec<PartialFile>,
+    /// Callables left out because they, or an enclosing declaration, are
+    /// marked `[ExcludeFromCodeCoverage]`.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub coverage_excluded: usize,
     /// Whether every callable has coverage evidence.
     pub coverage_complete: bool,
     /// Callables in deterministic scan order.
@@ -132,6 +136,10 @@ pub struct Report {
     /// Baseline comparison counts; absent unless a baseline was used.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub baseline: Option<BaselineSummary>,
+}
+/// Whether a count is left out of the JSON report.
+fn is_zero(count: &usize) -> bool {
+    *count == 0
 }
 impl Report {
     /// Iterate over the callables to display, optionally keeping only scores above the threshold.
@@ -254,6 +262,12 @@ pub(crate) fn render_text(report: &Report, require_coverage: bool, view: &TextVi
             b.new, b.worse, b.unchanged, b.improved, b.resolved
         ));
     }
+    if report.coverage_excluded > 0 {
+        s.push_str(&format!(
+            "left out {} callable(s) marked [ExcludeFromCodeCoverage]\n",
+            report.coverage_excluded
+        ));
+    }
     if !report.partial.is_empty() {
         s.push_str(&format!(
             "partially scored {} unparsed file(s):\n",
@@ -317,6 +331,7 @@ mod tests {
             files_scanned: 1,
             skipped: Vec::new(),
             partial: Vec::new(),
+            coverage_excluded: 0,
             coverage_complete: false,
             functions: vec![item("Equal", 6.0), item("Above", 6.5)],
             failed: true,

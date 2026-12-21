@@ -1,62 +1,47 @@
-//! Same-length rewrites for four valid C# forms the pinned grammar rejects.
+//! Same-length rewrites for valid C# the grammar rejects.
 //!
-//! The grammar's assignment target (`lvalue_expression`) has no invocation, so
-//! an assignment to a ref-returning call (`Unsafe.Add(ref x, i) = v;`) is a
-//! syntax error (tree-sitter-c-sharp#484). It reads `and` after a pattern as the
-//! pattern combinator even where it can only be a designation
-//! (`o is T and ? and.X : y`), and `async` at the start of an expression as the
-//! modifier even where it can only be a name (`await async.M()`). It has no
-//! C# 13 `allows ref struct` constraint. A file that still fails after conditional
-//! compilation is resolved is rewritten in place:
+//! The grammar reads `and` after a pattern as the pattern combinator even where
+//! it can only be a designation (`o is T and ? and.X : y`), and `async` at the
+//! start of an expression as the modifier even where it can only be a name
+//! (`await async.M()`). A file that fails to parse is rewritten in place:
 //!
-//! * the argument parentheses of a call that is directly followed by an
-//!   assignment operator become brackets, so the target is an element access;
 //! * an `and` followed by a token that cannot start a pattern becomes `an_`;
 //! * an `async` followed by a token that cannot follow the modifier becomes
-//!   `asyn_`;
-//! * the spaces of an `allows ref struct` in a `where` clause become
-//!   underscores, so the constraint is a type name.
+//!   `asyn_`.
 //!
 //! The rewrites keep every byte offset and line, add and remove no decision
 //! point, and are only used when the rewritten text parses without errors. The
 //! caller scores the rewritten tree against the text before rewriting, so
 //! names, signatures and fingerprints read the tokens as written.
 //!
-//! A call with no arguments (`R() = v;`) has no same-length element access and
-//! is left alone, so such a file still fails. So is a call of something named
-//! `async` (`async(x)`), which starts like a lambda, and an `allows ref struct`
-//! written with anything but single spaces, whose one token would fingerprint
-//! differently from the three it stands for.
+//! A call of something named `async` (`async(x)`) starts like a lambda and is
+//! left alone, so such a file still fails.
+//!
+//! Inside an `#if`, grammar 0.25.0 also reads the `@"` that ends the string
+//! `"@"` as the start of a verbatim string, and gives an error that can span the
+//! rest of the branch when a directive comes before the next quote.
+//! [`hide_lone_at_signs`] replaces that `@` before a file is first parsed.
 
+use crate::branches::is_extra;
 use tree_sitter::Node;
-
-/// Assignment operators that can follow a ref-returning call, longest first.
-/// Error recovery may split a compound operator into two tokens, so they are
-/// matched against the text after the call.
-const ASSIGNMENTS: &[&str] = &[
-    ">>>=", "<<=", ">>=", "??=", "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "=",
-];
 
 /// Tokens that end an expression and therefore cannot start a pattern.
 const NOT_A_PATTERN: &[&str] = &[
     ")", "]", "}", ";", ",", "&&", "||", "?", "??", "=>", ":", "==", "!=",
 ];
 
-/// The C# 13 anti-constraint as it is rewritten, and what it is rewritten to.
-const ALLOWS: &[u8] = b"allows ref struct";
-const ALLOWS_NAME: &[u8] = b"allows_ref_struct";
-
-/// The leaf tokens of a tree in source order, without comments and without the
+/// The leaf tokens of a tree in source order, without comments, directives and the
 /// zero-width (missing) nodes error recovery inserts.
 fn leaves<'t>(root: Node<'t>) -> Vec<Node<'t>> {
     let mut out = Vec::new();
     let mut cursor = root.walk();
     'walk: loop {
         let node = cursor.node();
-        if node.child_count() == 0 && node.kind() != "comment" && !node.byte_range().is_empty() {
+        let extra = is_extra(node);
+        if node.child_count() == 0 && !extra && !node.byte_range().is_empty() {
             out.push(node);
         }
-        if cursor.goto_first_child() {
+        if !extra && cursor.goto_first_child() {
             continue;
         }
         loop {
@@ -75,16 +60,6 @@ fn leaves<'t>(root: Node<'t>) -> Vec<Node<'t>> {
 /// or string piece that happens to hold the same characters.
 fn is(node: Node<'_>, source: &[u8], text: &str) -> bool {
     !node.is_named() && &source[node.byte_range()] == text.as_bytes()
-}
-
-/// Whether the text at `at`, after spaces, is an assignment operator (and not
-/// `==` or `=>`).
-fn assignment_at(source: &[u8], at: usize) -> bool {
-    let rest = &source[at..];
-    let rest = &rest[rest.iter().take_while(|b| b.is_ascii_whitespace()).count()..];
-    ASSIGNMENTS.iter().any(|op| {
-        rest.starts_with(op.as_bytes()) && !(*op == "=" && matches!(rest.get(1), Some(b'=' | b'>')))
-    })
 }
 
 /// Whether the `async` that ends at `at` is a name, not the modifier. The
@@ -117,30 +92,23 @@ fn async_is_name(source: &[u8], at: usize) -> bool {
     }
 }
 
-/// Whether `node` closes the callee of a call: an identifier or the `>` of
-/// type arguments. Keywords (`if`, `while`, the `var` of a deconstruction)
-/// are tokens of their own kinds.
-fn ends_callee(node: Node<'_>, source: &[u8]) -> bool {
-    node.kind() == "identifier"
-        || (is(node, source, ">")
-            && node
-                .parent()
-                .is_some_and(|p| p.kind() == "type_argument_list"))
-}
-
-/// Whether `tokens[i..]` starts with an `allows ref struct` that ends a
-/// constraint list. Only a declaration body or another `where` can follow it.
-fn allows_ref_struct(tokens: &[Node<'_>], i: usize, source: &[u8]) -> bool {
-    let &[allows, r#ref, r#struct, after, ..] = &tokens[i..] else {
-        return false;
-    };
-    source[allows.start_byte()..].starts_with(ALLOWS)
-        && &source[r#ref.byte_range()] == b"ref"
-        && &source[r#struct.byte_range()] == b"struct"
-        && r#struct.end_byte() == allows.start_byte() + ALLOWS.len()
-        && ["{", ";", "=>", "where"]
-            .iter()
-            .any(|t| &source[after.byte_range()] == t.as_bytes())
+/// `source` with the `@` of every string that holds nothing else but blanks
+/// replaced, or `None` when there is none.
+///
+/// Only a quote and blanks before `@"` are looked for. That is a whole string
+/// or text inside a longer string or a comment: no valid code has a closing
+/// quote right before a verbatim string. So this needs no tree, and the tree of
+/// the result has the shape that of the source should have.
+pub(crate) fn hide_lone_at_signs(source: &str) -> Option<String> {
+    let mut out: Option<Vec<u8>> = None;
+    for (at, _) in source.match_indices("@\"") {
+        let before =
+            source[..at].trim_end_matches(|c: char| c.is_whitespace() && !matches!(c, '\r' | '\n'));
+        if before.ends_with('"') {
+            out.get_or_insert_with(|| source.as_bytes().to_vec())[at] = b'_';
+        }
+    }
+    out.map(|bytes| String::from_utf8(bytes).expect("ASCII for ASCII keeps UTF-8"))
 }
 
 /// The rewritten text, or `None` when `tree` (of `source`) holds none of the
@@ -149,42 +117,13 @@ pub(crate) fn rewrite(root: Node<'_>, source: &str) -> Option<String> {
     let bytes = source.as_bytes();
     let tokens = leaves(root);
     let mut edits: Vec<(usize, &'static [u8])> = Vec::new();
-    let mut open: Vec<usize> = Vec::new();
-    // Whether the token is in the constraint list of a `where T : ...`.
-    let mut constraints = false;
     for (i, &token) in tokens.iter().enumerate() {
         let next = tokens.get(i + 1).copied();
         let text = &bytes[token.byte_range()];
-        match text {
-            b":" if i >= 2 && &bytes[tokens[i - 2].byte_range()] == b"where" => constraints = true,
-            b"{" | b";" | b"=>" => constraints = false,
-            _ => {}
-        }
-        if is(token, bytes, "(") {
-            open.push(i);
-        } else if is(token, bytes, ")") {
-            let Some(start) = open.pop() else { continue };
-            let assigned = assignment_at(bytes, token.end_byte());
-            let has_arguments = start + 1 < i;
-            let called = start
-                .checked_sub(1)
-                .is_some_and(|callee| ends_callee(tokens[callee], bytes));
-            if assigned && has_arguments && called {
-                edits.push((tokens[start].start_byte(), b"["));
-                edits.push((token.start_byte(), b"]"));
-            }
-        } else if text == b"and"
-            && next.is_some_and(|n| NOT_A_PATTERN.iter().any(|t| is(n, bytes, t)))
-        {
+        if text == b"and" && next.is_some_and(|n| NOT_A_PATTERN.iter().any(|t| is(n, bytes, t))) {
             edits.push((token.start_byte(), b"an_"));
         } else if text == b"async" && async_is_name(bytes, token.end_byte()) {
             edits.push((token.start_byte(), b"asyn_"));
-        } else if constraints
-            && i > 0
-            && (is(tokens[i - 1], bytes, ":") || is(tokens[i - 1], bytes, ","))
-            && allows_ref_struct(&tokens, i, bytes)
-        {
-            edits.push((token.start_byte(), ALLOWS_NAME));
         }
     }
     if edits.is_empty() {
@@ -218,35 +157,6 @@ mod tests {
         assert_eq!(out.len(), text.len());
         assert!(!parse(&out).root_node().has_error(), "{out}");
         Some(out)
-    }
-
-    #[test]
-    fn ref_returning_call_targets_become_element_access() {
-        for (text, expected) in [
-            (
-                "class C { void M(int[] a, int i) { Unsafe.Add(ref a[0], i) = 1; } }",
-                "class C { void M(int[] a, int i) { Unsafe.Add[ref a[0], i] = 1; } }",
-            ),
-            (
-                "class C { void M(int[] a, int i) { Unsafe.Add(ref a[0], (nint)(uint)i++) |= F(i); } }",
-                "class C { void M(int[] a, int i) { Unsafe.Add[ref a[0], (nint)(uint)i++] |= F(i); } }",
-            ),
-            (
-                "class C { void M(int x) { Unsafe.As<byte, int>(ref x) = 1; } }",
-                "class C { void M(int x) { Unsafe.As<byte, int>[ref x] = 1; } }",
-            ),
-            (
-                "class C { void M(int x, int y) { y = R(x) = 2; } }",
-                "class C { void M(int x, int y) { y = R[x] = 2; } }",
-            ),
-            // A `)` inside a character literal is not a token.
-            (
-                "class C { void M() { F(')') = 1; } }",
-                "class C { void M() { F[')'] = 1; } }",
-            ),
-        ] {
-            assert_eq!(fixed(text).as_deref(), Some(expected));
-        }
     }
 
     #[test]
@@ -330,6 +240,37 @@ mod tests {
     }
 
     #[test]
+    fn a_string_of_one_at_sign_parses_in_a_branch() {
+        for (text, expected) in [
+            ("\"@\"", "\"_\""),
+            ("\" \t@\"", "\" \t_\""),
+            ("a + \"@\" + \"@\"u8", "a + \"_\" + \"_\"u8"),
+        ] {
+            let wrap = |body: &str| {
+                format!("class C {{\n#if X\n object M() => {body};\n#endif\n int N() => 1; }}")
+            };
+            let hidden = hide_lone_at_signs(&wrap(text));
+            assert_eq!(hidden.as_deref(), Some(&wrap(expected)[..]));
+            assert!(!parse(&wrap(expected)).root_node().has_error(), "{text}");
+        }
+    }
+
+    #[test]
+    fn other_at_signs_are_kept() {
+        for text in [
+            "F(\"a\", @\"b\")",
+            "\"a@\"",
+            "'@'",
+            "$\"{@\"b\"}\"",
+            "\"a\"\n @\"b\"",
+            "\"a\"\r\n@\"b\"",
+            "@\"b\"",
+        ] {
+            assert_eq!(hide_lone_at_signs(text), None, "{text}");
+        }
+    }
+
+    #[test]
     fn the_async_modifier_is_kept() {
         for member in [
             "async void M() { }",
@@ -356,58 +297,12 @@ mod tests {
     }
 
     #[test]
-    fn allows_ref_struct_becomes_a_type_constraint() {
-        for text in [
-            "class C { void M<T>(ref T s) where T : I, allows ref struct => F(); }",
-            "class C { void M<T>(ref T s) where T : new(), allows ref struct { } }",
-            "class C { void M() { void L<T>(T t) where T : allows ref struct { } } }",
-            "class C<T, U> where T : struct, I<int, T>, allows ref struct where U : allows ref struct { }",
-            "delegate void D<T>(T x) where T : allows ref struct;",
-            "interface I<T> where T : allows ref struct { void F(); }",
-            // `where` is an ordinary type name here.
-            "class C<T, U> where T : where, allows ref struct where U : I { }",
-            "class C { abstract void M<T>() where T : A::B, allows ref struct /* c */ ; }",
-        ] {
-            let expected = text.replace("allows ref struct", "allows_ref_struct");
-            assert_eq!(fixed(text), Some(expected));
-        }
-    }
-
-    #[test]
-    fn allows_outside_a_constraint_list_is_left_alone() {
-        for text in [
-            // Ordinary names, next to a `ref struct` or a `ref` argument.
-            "class C { int allows; } ref struct S { } class {",
-            "class C { void M(int allows) { F(allows, ref allows); } int }",
-            "class C<T> where T : allows { } ref struct S { } class {",
-            // Not a constraint list, or not the end of one.
-            "class C : allows ref struct { }",
-            "class C { void M() { F(x, allows ref struct); } }",
-            "class C<T> where T : allows ref struct, I { }",
-            "class C<T> where T : I allows ref struct { }",
-            // Incomplete or longer words.
-            "class C<T> where T : allows ref { }",
-            "class C<T> where T : allows ref structs { }",
-            "class C<T> where T : allows ref struct",
-            // One token would not fingerprint like the three as written.
-            "class C<T> where T : allows  ref struct { }",
-            "class C<T> where T : allows ref\n struct { }",
-            "class C<T> where T : allows /**/ ref struct { }",
-            // Not a token.
-            "class C { string s = \"where T : allows ref struct {\"; int }",
-        ] {
-            let tree = parse(text);
-            assert!(tree.root_node().has_error(), "{text}");
-            assert_eq!(rewrite(tree.root_node(), text), None, "{text}");
-        }
-    }
-
-    #[test]
     fn other_errors_and_lookalikes_are_left_alone() {
         for text in [
-            // No same-length element access for an empty argument list.
-            "class C { void M() { R() = 1; } }",
-            // Not a call: keywords, comparisons and deconstruction.
+            // Native in the grammar since 0.25.
+            "class C { void M(int[] a) { R() = 1; Unsafe.Add(ref a[0], 1) |= 2; } }",
+            "class C { void M<T>(T t) where T : I, allows  ref\n struct { } }",
+            // Assignments that are not valid, and a deconstruction.
             "class C { void M() { if (x) = 1; } }",
             "class C { void M(int a, int b, int c) { a > (b) = c; } }",
             "class C { void M((int, int) p) { var (x, y) = p; } int }",

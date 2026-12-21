@@ -100,6 +100,13 @@ struct Args {
     /// Override a config `partial_unparsed: true`
     #[arg(long, overrides_with = "partial_unparsed")]
     no_partial_unparsed: bool,
+    /// Leave out callables marked `[ExcludeFromCodeCoverage]`, directly or on
+    /// an enclosing declaration
+    #[arg(long, overrides_with = "no_skip_coverage_excluded")]
+    skip_coverage_excluded: bool,
+    /// Override a config `skip_coverage_excluded: true`
+    #[arg(long, overrides_with = "skip_coverage_excluded")]
+    no_skip_coverage_excluded: bool,
     /// Compare with this baseline so `--fail-on-score` applies only to new or worse violations
     /// [default: the config `baseline`]
     #[arg(long, value_name = "PATH", conflicts_with_all = ["no_baseline", "write_baseline"])]
@@ -290,6 +297,10 @@ fn run(args: Args) -> Result<bool> {
             fail_on_empty: flag(args.fail_on_empty, args.no_fail_on_empty),
             skip_unparsed: flag(args.skip_unparsed, args.no_skip_unparsed),
             partial_unparsed: flag(args.partial_unparsed, args.no_partial_unparsed),
+            skip_coverage_excluded: flag(
+                args.skip_coverage_excluded,
+                args.no_skip_coverage_excluded,
+            ),
             respect_ignore_files: args.selection.no_ignore.then_some(false),
             include: args.selection.include,
             exclude: args.selection.exclude,
@@ -360,6 +371,7 @@ fn run(args: Args) -> Result<bool> {
         defines: resolved.defines,
         skip_unparsed: resolved.skip_unparsed,
         partial_unparsed: resolved.partial_unparsed,
+        skip_coverage_excluded: resolved.skip_coverage_excluded,
         respect_ignore_files: resolved.respect_ignore_files,
         include: resolved.include,
         exclude: resolved.exclude,
