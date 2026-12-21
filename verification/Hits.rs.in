@@ -1,0 +1,29 @@
+use vstd::prelude::*;
+
+verus! {
+/// Update an existing line with the production closure's assignment.
+fn record(current: &mut u64, hits: u64)
+    ensures
+        // Neither observation can be lost, and the result is an observed count.
+        *final(current) >= *old(current),
+        *final(current) >= hits,
+        *final(current) == *old(current) || *final(current) == hits,
+        // A line is covered iff at least one observation was positive.
+        (*final(current) > 0) == (*old(current) > 0 || hits > 0),
+{
+    @UPDATE@;
+}
+
+/// Swapping two observations or repeating the last one preserves the result.
+fn replay(start: u64, a: u64, b: u64) {
+    let mut forward = start;
+    record(&mut forward, a);
+    record(&mut forward, b);
+    let mut reverse = start;
+    record(&mut reverse, b);
+    record(&mut reverse, a);
+    assert(forward == reverse);
+    record(&mut forward, b);
+    assert(forward == reverse);
+}
+}
