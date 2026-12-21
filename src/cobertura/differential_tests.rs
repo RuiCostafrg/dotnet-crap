@@ -560,6 +560,17 @@ fn random_markup_is_accepted_and_rejected_identically() {
 }
 
 #[test]
+fn too_many_attributes_fail_before_duplicate_checks() {
+    let attributes = (0..=u16::MAX)
+        .map(|i| format!(" a{i}=''"))
+        .collect::<String>();
+    let text = format!("<coverage{attributes}/>");
+    assert!(Env::new()
+        .assert_same(&text)
+        .contains("too many attributes"));
+}
+
+#[test]
 fn hostile_inputs_fail_identically() {
     let env = Env::new();
     let ok = "<coverage><packages><package><classes><class filename=\"src/A.cs\"><lines><line number=\"1\" hits=\"2\"/></lines></class></classes></package></packages></coverage>";
@@ -642,6 +653,11 @@ fn hostile_inputs_fail_identically() {
         "<coverage><!-x--></coverage>",
         "<coverage><?xml version='1.0'?></coverage>",
         "<coverage><?xml?></coverage>",
+        "<coverage><?XmL test?></coverage>",
+        "<coverage>&#xD800;</coverage>",
+        "<coverage a='&#x110000;'/>",
+        "<coverage xmlns='outer'><packages xmlns='inner'/></coverage>",
+        "<coverage xmlns='u' xmlns:p='p' xmlns='v'/>",
         "<coverage><?pi</coverage>",
         "<coverage><?1pi?></coverage>",
         "<coverage><!ELEMENT a></coverage>",
