@@ -10,6 +10,39 @@ concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
+  pdd:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: |
+            ~/.pdd-kit/tools
+            ~/.elan
+          key: pdd-kit-0.0.14-linux-x64
+      - name: Install Node and pdd-kit
+        run: |
+          cd "$RUNNER_TEMP"
+          curl --proto '=https' --proto-redir '=https' --retry 3 -fsSL \
+            https://nodejs.org/dist/v24.20.0/node-v24.20.0-linux-x64.tar.xz -o node.tar.xz
+          echo "2f2c0da162318f0de47665410c7c8c2ed3d36c8f3105de4bbc61176c70a7cbf2  node.tar.xz" | sha256sum --check
+          tar xf node.tar.xz
+          export PATH="$PWD/node-v24.20.0-linux-x64/bin:$PATH"
+          echo "$PWD/node-v24.20.0-linux-x64/bin" >> "$GITHUB_PATH"
+          curl --proto '=https' --proto-redir '=https' --retry 3 -fsSL \
+            https://github.com/githubnext/pdd-kit/releases/download/0.0.14/pdd-kit-0.0.14-linux-x64.tar.gz \
+            -o kit.tar.gz
+          echo "6d462302a821f026a0dcdb345d1c297eace6e797ae51c11e7634cc31f365e0ce  kit.tar.gz" | sha256sum --check
+          tar xzf kit.tar.gz
+          cd pdd-kit
+          npm ci --omit=dev --ignore-scripts --no-audit --no-fund
+          ln -s "$PWD/bin/pdd-kit.mjs" "$PWD/bin/pdd-kit"
+          chmod +x bin/pdd-kit.mjs
+          echo "$PWD/bin" >> "$GITHUB_PATH"
+      - run: bash verification/prove.sh
   rust:
     timeout-minutes: 30
     runs-on: ubuntu-26.04
