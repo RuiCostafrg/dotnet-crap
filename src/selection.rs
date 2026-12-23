@@ -132,8 +132,11 @@ pub(crate) fn select(
             continue;
         }
         if !candidate.is_dir() {
-            // An explicitly named file bypasses ignore files.
-            keep(&candidate)?;
+            // An explicitly named file bypasses ignore files. A FIFO, socket
+            // or device is skipped, since reading it could block forever.
+            if candidate.is_file() {
+                keep(&candidate)?;
+            }
         } else if filters.respect_ignore_files {
             // Walk from the root so its ignore files apply, pruned to the selection.
             let walker = WalkBuilder::new(root)

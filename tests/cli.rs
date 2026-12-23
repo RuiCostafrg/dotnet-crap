@@ -1327,6 +1327,38 @@ fn changed_since_scores_only_files_changed_from_the_merge_base() {
 
 #[cfg(unix)]
 #[test]
+fn named_paths_that_are_not_regular_files_are_skipped() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("a.cs"), "class C { int F() => 1; }").unwrap();
+    let made = Command::new("mkfifo")
+        .arg(dir.path().join("x.cs"))
+        .status()
+        .unwrap();
+    assert!(made.success());
+    let mut child = Command::new(env!("CARGO_BIN_EXE_dotnet-crap"))
+        .arg("--root")
+        .arg(dir.path())
+        .args(["x.cs", "a.cs", "--format", "json"])
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    // Reading the FIFO would block, so a regression fails here instead of hanging.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    while child.try_wait().unwrap().is_none() {
+        if std::time::Instant::now() >= deadline {
+            child.kill().unwrap();
+            child.wait().unwrap();
+            panic!("the scan did not finish");
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    let output = child.wait_with_output().unwrap();
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(scored_files(&output), ["a.cs"]);
+}
+
+#[cfg(unix)]
+#[test]
 fn deep_walk_respects_a_small_file_descriptor_limit() {
     let dir = tempfile::tempdir().unwrap();
     let leaf = dir.path().join("d/".repeat(64));
