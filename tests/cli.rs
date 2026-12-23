@@ -789,6 +789,18 @@ fn no_config_ignores_an_invalid_discovered_file() {
     );
 }
 
+#[cfg(unix)]
+#[test]
+fn a_discovered_config_that_is_a_dangling_link_exits_two() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("a.cs"), "class C { int F() => 1; }").unwrap();
+    std::os::unix::fs::symlink("nowhere.json", dir.path().join("dotnet-crap.json")).unwrap();
+    let output = run(dir.path(), &[]);
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    assert!(String::from_utf8_lossy(&output.stderr).contains("dotnet-crap.json"));
+    assert!(run(dir.path(), &["--no-config"]).status.success());
+}
+
 #[test]
 fn explicit_config_errors_exit_two_and_name_the_file() {
     let dir = config_dir(r#"{"version":1}"#);

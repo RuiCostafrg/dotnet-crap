@@ -4,6 +4,7 @@
 //! See `docs/CONFIG.md` for the file format.
 use crate::error::{Error, ErrorKind, Result};
 use serde::Deserialize;
+use std::io::ErrorKind::{NotADirectory, NotFound};
 use std::path::{Path, PathBuf};
 
 /// File name looked up in the scan root when no `--config` is given.
@@ -80,6 +81,8 @@ pub fn load(path: &Path) -> Result<Config> {
 
 /// Find the config for a scan: `explicit` must exist; otherwise
 /// `<root>/dotnet-crap.json` is used when present; `disabled` skips both.
+/// Only a file that is really absent means "no config": a dangling link or a
+/// path that cannot be examined is an error.
 pub fn discover(root: &Path, explicit: Option<&Path>, disabled: bool) -> Result<Option<Config>> {
     if disabled {
         return Ok(None);
@@ -88,10 +91,11 @@ pub fn discover(root: &Path, explicit: Option<&Path>, disabled: bool) -> Result<
         return load(path).map(Some);
     }
     let path: PathBuf = root.join(FILE_NAME);
-    if path.exists() {
-        return load(&path).map(Some);
+    match std::fs::symlink_metadata(&path) {
+        // A root that is a file is reported as such by the scan.
+        Err(e) if matches!(e.kind(), NotFound | NotADirectory) => Ok(None),
+        _ => load(&path).map(Some),
     }
-    Ok(None)
 }
 
 /// Values given explicitly on the command line; unset means "not given".
@@ -327,6 +331,29 @@ mod tests {
         fs::remove_file(root_file).unwrap();
         assert_eq!(threshold(None, false), None);
         assert!(discover(dir.path(), Some(&dir.path().join("nope.json")), false).is_err());
+    }
+
+    #[test]
+    fn discovery_leaves_an_unusable_root_to_the_scan() {
+        let (dir, root_file) = write(r#"{"version":1}"#);
+        assert_eq!(discover(&root_file, None, false).unwrap(), None);
+        let missing = dir.path().join("missing");
+        assert_eq!(discover(&missing, None, false).unwrap(), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn discovery_rejects_a_file_it_cannot_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(FILE_NAME);
+        std::os::unix::fs::symlink("nowhere.json", &path).unwrap();
+        let error = discover(dir.path(), None, false).unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::InvalidInput);
+        assert!(error.to_string().contains(FILE_NAME), "{error}");
+        assert_eq!(discover(dir.path(), None, true).unwrap(), None);
+        // A name too long to examine fails with neither "not found" kind.
+        let long = dir.path().join("x".repeat(5000));
+        assert!(discover(&long, None, false).is_err());
     }
 
     fn strings(items: &[&str]) -> Vec<String> {

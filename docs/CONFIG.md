@@ -39,8 +39,8 @@
 | `defines` | string list | As `--define`. |
 | `baseline` | string | Baseline file to compare with, relative to the config file's directory. See [BASELINES.md](BASELINES.md). |
 
-Unknown fields are rejected. A missing, unreadable or invalid file exits with
-code 2 and names the file in the error. `collect` reads the same file and uses
+Unknown fields are rejected. An unreadable or invalid file, or a missing
+`--config` file, exits with code 2 and names the file in the error. `collect` reads the same file and uses
 `include`, `exclude`, `respect_ignore_files`, `skip_unparsed` and `defines`.
 `--write-baseline` ignores a configured `baseline`, so the file can be refreshed
 with `--overwrite-baseline`.
@@ -48,7 +48,8 @@ with `--overwrite-baseline`.
 ## Discovery
 
 - `--config PATH` loads that file; a missing file is an error.
-- Otherwise `<root>/dotnet-crap.json` is loaded when it exists.
+- Otherwise `<root>/dotnet-crap.json` is loaded when it exists. A link to a
+  missing file counts as unreadable, not as absent.
 - `--no-config` loads nothing. It conflicts with `--config`.
 
 ## Precedence
