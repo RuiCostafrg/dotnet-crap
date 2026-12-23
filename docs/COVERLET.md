@@ -32,7 +32,8 @@ in the canonical source root. Exactly one command argument may contain
 `{results}`, and it must either equal `{results}` or start with `{results}/`
 (`{results}/coverage.cobertura.xml`); that prefix is replaced with a new private
 temporary directory. `--x={results}`, `a{results}`, a second `{results}` in the
-same argument and a second argument containing it are rejected. Arguments
+same argument, a second argument containing it and a `..` path component after
+it are rejected. Arguments
 are passed directly; there is no shell splitting or expansion. Supply the exact
 expected report count (projects times target frameworks) to detect missing/extra
 report files. Cobertura does not identify test projects

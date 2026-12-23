@@ -252,6 +252,12 @@ fn invalid_commands_inputs_and_destinations_fail_before_execution() {
         assert!(collect(&options).is_err());
         assert!(!options.output.exists());
     }
+    // A command that could leave the private directory never starts.
+    let (_dir, mut options) = fixture("import pathlib; pathlib.Path('executed').write_text('bad')");
+    options.command[3] = "{results}/../escaped.cobertura.xml".into();
+    let error = collect(&options).unwrap_err();
+    assert!(error.to_string().contains("`..`"), "{error}");
+    assert!(!options.root.join("executed").exists());
     let (_dir, mut options) = fixture(REPORT);
     options.timeout = std::time::Duration::ZERO;
     assert!(collect(&options).is_err());
