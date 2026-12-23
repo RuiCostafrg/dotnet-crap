@@ -66,23 +66,19 @@ pub(crate) fn publish(
     Ok(())
 }
 
-/// Whether two output paths name the same file, existing or not. A missing file
-/// is identified by its canonical parent directory and its name.
+/// Whether two output paths name the same file, existing or not. Names in one
+/// directory that differ only in letter case count as the same on every
+/// platform, because a case-insensitive file system would keep one file.
 pub fn same_destination(a: &Path, b: &Path) -> Result<bool> {
     // Existing files are compared by identity, which also catches hard links.
-    if a.exists() && b.exists() {
-        return same_file::is_same_file(a, b).kind(ErrorKind::Io);
+    if a.exists() && b.exists() && same_file::is_same_file(a, b).kind(ErrorKind::Io)? {
+        return Ok(true);
     }
-    let identify = |path: &Path| -> Result<std::path::PathBuf> {
-        if path.exists() {
-            return path.canonicalize().kind(ErrorKind::Io);
-        }
-        let parent = destination_parent(path)
-            .canonicalize()
-            .kind(ErrorKind::Io)?;
-        Ok(parent.join(path.file_name().unwrap_or_default()))
-    };
-    Ok(identify(a)? == identify(b)?)
+    let same_parent = same_file::is_same_file(destination_parent(a), destination_parent(b))
+        .kind(ErrorKind::Io)?;
+    let lower = |path: &Path| Some(path.file_name()?.to_str()?.to_lowercase());
+    let same_name = a.file_name() == b.file_name() || lower(a).is_some() && lower(a) == lower(b);
+    Ok(same_parent && same_name)
 }
 
 /// Resolve the directory that receives a staged file.
@@ -102,6 +98,16 @@ pub(crate) fn is_csharp_path(path: &Path) -> bool {
 mod tests {
     use super::same_destination;
 
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn names_that_are_not_unicode_are_compared_exactly() {
+        use std::os::unix::ffi::OsStrExt;
+        let dir = tempfile::tempdir().unwrap();
+        let path = |name: &[u8]| dir.path().join(std::ffi::OsStr::from_bytes(name));
+        assert!(same_destination(&path(b"a\xff"), &path(b"a\xff")).unwrap());
+        assert!(!same_destination(&path(b"a\xff"), &path(b"a\xfe")).unwrap());
+    }
+
     #[test]
     fn destinations_are_compared_by_file_not_spelling() {
         let dir = tempfile::tempdir().unwrap();
@@ -115,6 +121,20 @@ mod tests {
         std::fs::write(&a, "x").unwrap();
         assert!(same_destination(&a, &dir.path().join(".").join("a.json")).unwrap());
         assert!(!same_destination(&a, &b).unwrap());
+        // Names that differ only in letter case are the same, existing or not,
+        // but only within one directory.
+        let upper = dir.path().join("A.JSON");
+        assert!(same_destination(&a, &upper).unwrap());
+        let missing = |name: &str| dir.path().join(name);
+        assert!(same_destination(&missing("\u{e9}.json"), &missing("\u{c9}.JSON")).unwrap());
+        std::fs::write(&upper, "y").unwrap();
+        std::fs::write(&b, "z").unwrap();
+        assert!(same_destination(&a, &upper).unwrap());
+        assert!(!same_destination(&a, &b).unwrap());
+        let sub = dir.path().join("sub");
+        std::fs::create_dir(&sub).unwrap();
+        assert!(!same_destination(&a, &sub.join("A.JSON")).unwrap());
+        assert!(same_destination(&sub.join("x"), &sub.join("../sub/X")).unwrap());
         // A missing parent directory is an I/O error.
         let missing = dir.path().join("nope").join("a.json");
         assert!(same_destination(&a, &missing).is_err());

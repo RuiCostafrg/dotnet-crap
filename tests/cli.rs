@@ -1380,6 +1380,36 @@ fn named_paths_that_are_not_regular_files_are_skipped() {
     assert_eq!(scored_files(&output), ["a.cs"]);
 }
 
+#[test]
+fn outputs_that_differ_only_in_letter_case_are_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("a.cs"), "class C { int F() => 1; }").unwrap();
+    let path = |name: &str| dir.path().join(name).to_str().unwrap().to_owned();
+    let (lower, upper) = (path("crap.json"), path("CRAP.json"));
+    let report = |path: &str| format!("json={path}");
+    let refused = |args: &[&str]| {
+        let output = run(dir.path(), args);
+        assert_eq!(output.status.code(), Some(2), "{args:?}: {output:?}");
+        let message = String::from_utf8_lossy(&output.stderr).into_owned();
+        assert!(message.contains("name the same file"), "{message}");
+    };
+    refused(&["--output", &lower, "--report", &report(&upper)]);
+    refused(&["--report", &report(&lower), "--report", &report(&upper)]);
+    refused(&["--output", &lower, "--write-baseline", &upper]);
+    refused(&["--write-baseline", &lower, "--report", &report(&upper)]);
+    assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+    // One output may use any capitals, also beside another name.
+    let other = path("other.json");
+    let output = run(
+        dir.path(),
+        &["--output", &upper, "--report", &report(&other)],
+    );
+    assert!(output.status.success(), "{output:?}");
+    assert!(fs::read_dir(dir.path())
+        .unwrap()
+        .any(|entry| entry.unwrap().file_name() == "CRAP.json"));
+}
+
 #[cfg(unix)]
 #[test]
 fn deep_walk_respects_a_small_file_descriptor_limit() {

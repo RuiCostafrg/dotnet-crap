@@ -125,6 +125,8 @@ Starting in 2.0.0, choose `--format text`, `json`, `xml`, `html`, or
 `sarif`. Use `--output PATH` to save a report and `--failing-only` to list
 only callables that exceed the threshold. HTML reports are self-contained. From 2.1.0, add
 `--report FORMAT=PATH`, repeatably, to write more formats from the same scan.
+Every output needs its own file. Names in one folder that differ only in letter
+case, such as `crap.json` and `CRAP.json`, are refused on every system.
 
 ```sh
 dotnet-crap --root . --threshold 10 --failing-only --format html --output crap-report.html src
