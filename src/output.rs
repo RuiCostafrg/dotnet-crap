@@ -1,6 +1,10 @@
 //! Safe publication of rendered scan reports.
 use crate::error::{fail, ErrorKind, Result, ResultExt};
-use std::{io::Write, path::Path};
+use same_file::Handle;
+use std::{
+    io::Write,
+    path::{Path, PathBuf},
+};
 
 /// Publish a rendered report after rejecting aliases to scan inputs and C# sources.
 ///
@@ -9,6 +13,62 @@ use std::{io::Write, path::Path};
 /// before the staged file replaces `path`.
 pub fn write_report(result: &crate::ScanResult, rendered: &str, path: &Path) -> Result<()> {
     publish(result, rendered, path, "report output", true)
+}
+
+/// Reject every destination that publication would refuse: a C# source name, a
+/// symbolic link, a directory, a path without an existing parent directory, and
+/// a file that is one of `inputs` or any C# source under `root`, hard links
+/// included. Each destination comes with the label that names it in errors.
+/// Inputs that do not exist are left to their readers.
+pub fn check_destinations(
+    root: &Path,
+    inputs: &[PathBuf],
+    destinations: &[(&str, &Path)],
+) -> Result<()> {
+    let mut existing = Vec::new();
+    for &(label, path) in destinations {
+        let shown = path.display();
+        if is_csharp_path(path) {
+            fail!(Output, "{label} cannot overwrite C# source: {shown}");
+        }
+        if std::fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink()) {
+            fail!(Output, "{label} cannot be a symbolic link: {shown}");
+        }
+        if path.is_dir() {
+            fail!(Output, "{label} cannot be a directory: {shown}");
+        }
+        if !destination_parent(path).is_dir() {
+            fail!(
+                Output,
+                "{label} parent must be an existing directory: {shown}"
+            );
+        }
+        if path.exists() {
+            existing.push((label, path, Handle::from_path(path).kind(ErrorKind::Io)?));
+        }
+    }
+    if existing.is_empty() {
+        return Ok(());
+    }
+    let reject = |file: &Path, what: &str| -> Result<()> {
+        let handle = Handle::from_path(file).kind(ErrorKind::Io)?;
+        match existing.iter().find(|(_, _, h)| *h == handle) {
+            Some((label, path, _)) => fail!(Output, "{label} aliases {what}: {}", path.display()),
+            None => Ok(()),
+        }
+    };
+    for input in inputs.iter().filter(|input| input.exists()) {
+        reject(input, "an input")?;
+    }
+    // Also protect ignored/generated/unselected sources. Do not follow
+    // directory links while looking for aliases.
+    for entry in crate::selection::walk(root) {
+        let entry = entry.kind(ErrorKind::Io)?;
+        if is_csharp_path(entry.path()) && entry.path().is_file() {
+            reject(entry.path(), "C# source")?;
+        }
+    }
+    Ok(())
 }
 
 /// Stage `text` beside `path` and move it into place once the sources are
@@ -22,30 +82,7 @@ pub(crate) fn publish(
     label: &str,
     replace: bool,
 ) -> Result<()> {
-    if is_csharp_path(path) {
-        fail!(Output, "{label} cannot overwrite C# source");
-    }
-    if std::fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink()) {
-        fail!(Output, "{label} cannot be a symbolic link");
-    }
-    if path.exists() {
-        for input in result.input_paths().iter() {
-            if same_file::is_same_file(path, input).kind(ErrorKind::Io)? {
-                fail!(Output, "{label} aliases an input");
-            }
-        }
-        // Also protect ignored/generated/unselected sources. Do not follow
-        // directory links while looking for aliases.
-        for entry in crate::selection::walk(result.root()) {
-            let entry = entry.kind(ErrorKind::Io)?;
-            if is_csharp_path(entry.path())
-                && entry.path().is_file()
-                && same_file::is_same_file(path, entry.path()).kind(ErrorKind::Io)?
-            {
-                fail!(Output, "{label} aliases C# source");
-            }
-        }
-    }
+    check_destinations(result.root(), result.input_paths(), &[(label, path)])?;
     let parent = destination_parent(path);
     let mut staged = tempfile::NamedTempFile::new_in(parent).kind(ErrorKind::Output)?;
     staged.write_all(text.as_bytes()).kind(ErrorKind::Output)?;

@@ -1380,6 +1380,107 @@ fn named_paths_that_are_not_regular_files_are_skipped() {
     assert_eq!(scored_files(&output), ["a.cs"]);
 }
 
+/// Every destination that publication refuses, and can be known before the scan.
+#[test]
+fn refused_destinations_fail_before_any_output_is_written() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let source = "class C { int F() => 1; }";
+    fs::write(root.join("a.cs"), source).unwrap();
+    fs::create_dir(root.join("folder")).unwrap();
+    let path = |name: &str| root.join(name).to_str().unwrap().to_owned();
+    let hash = hex::encode(Sha256::digest(source.as_bytes()));
+    let coverage =
+        format!(r#"{{"version":1,"files":{{"a.cs":{{"sha256":"{hash}","lines":{{"1":1}}}}}}}}"#);
+    fs::write(root.join("cov.json"), &coverage).unwrap();
+    let written = run(root, &["--write-baseline", &path("base.json")]);
+    assert!(written.status.success(), "{written:?}");
+    let baseline = fs::read(root.join("base.json")).unwrap();
+    let (cov, out) = (path("cov.json"), path("out.json"));
+    let refuse = |extra: &[&str], message: &str| {
+        let args = [&["--coverage", &cov, "--output", &out][..], extra].concat();
+        let output = run(root, &args);
+        assert_eq!(output.status.code(), Some(2), "{extra:?}: {output:?}");
+        let error = String::from_utf8_lossy(&output.stderr).into_owned();
+        assert!(error.contains(message), "{extra:?}: {error}");
+        assert!(!root.join("out.json").exists(), "{extra:?}");
+        assert!(output.stdout.is_empty(), "{extra:?}");
+    };
+    let report = |name: &str| format!("json={}", path(name));
+    refuse(
+        &["--report", &report("cov.json")],
+        "--report aliases an input",
+    );
+    refuse(
+        &[
+            "--baseline",
+            &path("base.json"),
+            "--report",
+            &report("base.json"),
+        ],
+        "--report aliases an input",
+    );
+    refuse(&["--report", &report("folder")], "cannot be a directory");
+    refuse(&["--write-baseline", &path("base.json")], "already exists");
+    refuse(
+        &[
+            "--write-baseline",
+            &path("cov.json"),
+            "--overwrite-baseline",
+        ],
+        "--write-baseline aliases an input",
+    );
+    // A configured baseline is an input as well.
+    fs::write(
+        root.join("dotnet-crap.json"),
+        r#"{"version":1,"baseline":"base.json"}"#,
+    )
+    .unwrap();
+    refuse(&["--report", &report("base.json")], "aliases an input");
+    // A hard link to a source, also one that is not selected.
+    fs::create_dir(root.join("obj")).unwrap();
+    fs::write(root.join("obj/b.cs"), source).unwrap();
+    fs::hard_link(root.join("obj/b.cs"), root.join("link.json")).unwrap();
+    // PRoot may emulate a hard link with a symbolic one, refused as such.
+    let linked = fs::symlink_metadata(root.join("link.json")).unwrap();
+    let message = if linked.file_type().is_symlink() {
+        "cannot be a symbolic link"
+    } else {
+        "aliases C# source"
+    };
+    refuse(&["--report", &report("link.json")], message);
+    // With standard output instead of --output, nothing is printed either.
+    let output = run(root, &["--report", &report("missing/r.json")]);
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    assert!(output.stdout.is_empty(), "{output:?}");
+    assert_eq!(fs::read_to_string(root.join("cov.json")).unwrap(), coverage);
+    assert_eq!(fs::read(root.join("base.json")).unwrap(), baseline);
+    // Replacing an ordinary existing report still works.
+    fs::write(root.join("old.json"), "old").unwrap();
+    let output = run(root, &["--output", &out, "--report", &report("old.json")]);
+    assert!(output.status.success(), "{output:?}");
+    assert_ne!(fs::read(root.join("old.json")).unwrap(), b"old");
+}
+
+/// Input errors keep their own messages when a destination already exists.
+#[test]
+fn unreadable_inputs_are_reported_as_such_with_an_existing_output() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("a.cs"), "class C { int F() => 1; }").unwrap();
+    let out = dir.path().join("out.json");
+    fs::write(&out, "old").unwrap();
+    let out = out.to_str().unwrap();
+    let error = |root: &std::path::Path, args: &[&str]| {
+        let output = run(root, &[&["--output", out], args].concat());
+        assert_eq!(output.status.code(), Some(2), "{output:?}");
+        String::from_utf8_lossy(&output.stderr).into_owned()
+    };
+    let missing = error(dir.path(), &["--coverage", "/no/such/coverage.json"]);
+    assert!(missing.contains("reading coverage"), "{missing}");
+    let root = error(&dir.path().join("nowhere"), &[]);
+    assert!(root.contains("invalid root"), "{root}");
+}
+
 #[test]
 fn outputs_that_differ_only_in_letter_case_are_refused() {
     let dir = tempfile::tempdir().unwrap();

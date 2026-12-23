@@ -336,18 +336,24 @@ fn run(args: Args) -> Result<bool> {
             }
         }
     }
-    // Reject report destinations that publication would refuse anyway before
-    // the scan runs, so an invalid --report cannot fail after --output is
-    // written. Input aliases are checked again when each report is published.
-    for (flag, path) in named.iter().filter(|(flag, _)| *flag != "--write-baseline") {
-        if path
-            .extension()
-            .is_some_and(|e| e.eq_ignore_ascii_case("cs"))
-        {
-            anyhow::bail!("{flag} cannot overwrite C# source: {}", path.display());
-        }
-        if std::fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink()) {
-            anyhow::bail!("{flag} cannot be a symbolic link: {}", path.display());
+    // Reject destinations that publication would refuse before the scan runs, so
+    // that one invalid destination cannot fail after another was written. They
+    // are checked again when each file is published. An invalid root is left to
+    // the scan, which reports it.
+    if let Ok(root) = args.root.canonicalize() {
+        let inputs: Vec<PathBuf> = args.coverage.iter().chain(&baseline).cloned().collect();
+        let destinations: Vec<_> = named
+            .iter()
+            .map(|(flag, path)| (*flag, path.as_path()))
+            .collect();
+        dotnet_crap::output::check_destinations(&root, &inputs, &destinations)?;
+        if let Some(path) = args.write_baseline.iter().find(|p| p.exists()) {
+            if !args.overwrite_baseline {
+                anyhow::bail!(
+                    "--write-baseline already exists: {} (use --overwrite-baseline to replace it)",
+                    path.display()
+                );
+            }
         }
     }
     let mut result = scan(&ScanOptions {
