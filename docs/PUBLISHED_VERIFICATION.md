@@ -10,12 +10,12 @@ version without `v` and a full lowercase 40-character expected source SHA.
 There is no moving `latest` or candidate-artifact fallback.
 
 Once the GitHub release exists, set the version and full tagged commit SHA.
-The values below are for v2.5.0. Replace both with the release you are verifying,
+The values below are for v2.6.1. Replace both with the release you are verifying,
 then run `verify-release.yml`.
 
 ```sh
-release_version=2.5.0
-release_source_sha=9e1f394b12f934a8403a9b63425223041c4b7a86
+release_version=2.6.1
+release_source_sha=5e1f731b9faf1bd9c2331a6471bccd19e3cd45b0
 gh workflow run verify-release.yml --repo RuiCostafrg/dotnet-crap --ref main \
   -f version="$release_version" -f source-sha="$release_source_sha"
 ```
@@ -111,6 +111,29 @@ The main Python contract suite runs on PRs and includes these tests. Offline
 tests exercise input validation, provenance command restrictions and rejection,
 checksum tampering and installed-byte identity. They do not replace
 live verification of GitHub or the tap.
+
+## v2.6.1 verification
+
+Version 2.6.1 was built by release run
+[50933842677](https://github.com/RuiCostafrg/dotnet-crap/actions/runs/50933842677),
+staged by `publish-nuget.yml` run
+[51331094485](https://github.com/RuiCostafrg/dotnet-crap/actions/runs/51331094485)
+from source `5e1f731b9faf1bd9c2331a6471bccd19e3cd45b0` and promoted by the owner.
+The scheduled Homebrew sync run
+[51304880345](https://github.com/RuiCostafrg/homebrew-tap/actions/runs/51304880345)
+opened the
+[formula update](https://github.com/RuiCostafrg/homebrew-tap/pull/55), which
+merged after installation checks passed. The live formula is identical to the
+release asset, and its archive hashes match the release `sha256.sum`.
+
+Published verification run
+[51356098525](https://github.com/RuiCostafrg/dotnet-crap/actions/runs/51356098525)
+had passed 21 of 24 jobs by the end of attempt 4. The other three have not run
+yet: the `osx-arm64` NuGet.org package and the `macos-26` Action checks with
+NUnit and xUnit. They were cancelled with zero steps before a runner was
+assigned, during a GitHub capacity shortage for macOS arm64 runners. Attempts 1
+to 3 lost the `osx-arm64` release package install the same way, which skipped
+the jobs that depend on it. No job that started failed.
 
 ## v2.5.0 verification
 
@@ -236,18 +259,18 @@ NuGet.org on all five tool RIDs, and the GitHub Action.
 ## Install the authenticated NuGet package locally
 
 To install the exact bytes built by the release workflow instead, download
-`dotnet-crap.2.5.0.nupkg` from the
-[v2.5.0 GitHub release](https://github.com/RuiCostafrg/dotnet-crap/releases/tag/v2.5.0)
-and save it as `./download/dotnet-crap.2.5.0.nupkg`. The commands below
+`dotnet-crap.2.6.1.nupkg` from the
+[v2.6.1 GitHub release](https://github.com/RuiCostafrg/dotnet-crap/releases/tag/v2.6.1)
+and save it as `./download/dotnet-crap.2.6.1.nupkg`. The commands below
 verify its provenance and install it with an empty cache and only that local feed.
 
 ```sh
 (
   set -e
-  gh attestation verify ./download/dotnet-crap.2.5.0.nupkg --repo RuiCostafrg/dotnet-crap \
-    --cert-identity https://github.com/RuiCostafrg/dotnet-crap/.github/workflows/release.yml@refs/tags/v2.5.0 \
-    --source-ref refs/tags/v2.5.0 \
-    --source-digest 9e1f394b12f934a8403a9b63425223041c4b7a86
+  gh attestation verify ./download/dotnet-crap.2.6.1.nupkg --repo RuiCostafrg/dotnet-crap \
+    --cert-identity https://github.com/RuiCostafrg/dotnet-crap/.github/workflows/release.yml@refs/tags/v2.6.1 \
+    --source-ref refs/tags/v2.6.1 \
+    --source-digest 5e1f731b9faf1bd9c2331a6471bccd19e3cd45b0
   tmp_dir=$(mktemp -d)
   trap 'rm -rf "$tmp_dir"' EXIT
   cat > "$tmp_dir/NuGet.Config" <<'EOF'
@@ -258,6 +281,6 @@ verify its provenance and install it with an empty cache and only that local fee
 </configuration>
 EOF
   NUGET_PACKAGES="$tmp_dir/packages" dotnet tool install --global dotnet-crap \
-    --version 2.5.0 --configfile "$tmp_dir/NuGet.Config" --add-source "$PWD/download"
+    --version 2.6.1 --configfile "$tmp_dir/NuGet.Config" --add-source "$PWD/download"
 )
 ```
