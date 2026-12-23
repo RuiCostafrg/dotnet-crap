@@ -55,6 +55,16 @@ fn invalid(path: &Path, reason: impl std::fmt::Display) -> Error {
     )
 }
 
+/// Split `--define` or config `defines` values on `,` and `;`, as MSBuild `DefineConstants` lists
+/// are written, trimming spaces. Empty entries are kept so they are rejected.
+pub fn split_defines(values: &[String]) -> Vec<String> {
+    values
+        .iter()
+        .flat_map(|v| v.split([',', ';']))
+        .map(|s| s.trim().to_owned())
+        .collect()
+}
+
 /// Read and validate a config file. Every failure is an `InvalidInput` error
 /// whose message names `path`.
 pub fn load(path: &Path) -> Result<Config> {
@@ -76,6 +86,7 @@ pub fn load(path: &Path) -> Result<Config> {
         // Relative to the config file, whatever the working directory is.
         *baseline = path.parent().unwrap_or(Path::new("")).join(&*baseline);
     }
+    config.defines = config.defines.as_deref().map(split_defines);
     Ok(config)
 }
 
@@ -246,6 +257,21 @@ mod tests {
                 baseline: Some(path.parent().unwrap().join("ci/baseline.json")),
             }
         );
+    }
+
+    #[test]
+    fn defines_are_split_and_trimmed_like_the_command_line() {
+        let defines = |list: &str| {
+            let (_dir, path) = write(&format!(r#"{{"version":1,"defines":{list}}}"#));
+            load(&path).unwrap().defines.unwrap()
+        };
+        assert_eq!(
+            defines(r#"["NET10_0; DEBUG", " A,B "]"#),
+            ["NET10_0", "DEBUG", "A", "B"]
+        );
+        assert!(defines("[]").is_empty());
+        // Empty entries are kept, so the scan rejects them.
+        assert_eq!(defines(r#"["A;"]"#), ["A", ""]);
     }
 
     #[test]

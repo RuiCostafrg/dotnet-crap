@@ -36,7 +36,7 @@
 | `skip_unparsed` | boolean | As `--skip-unparsed`. |
 | `partial_unparsed` | boolean | As `--partial-unparsed`. |
 | `skip_coverage_excluded` | boolean | As `--skip-coverage-excluded`. 2.5.0 or later. See [below](#excluding-callables-by-attribute). |
-| `defines` | string list | As `--define`. |
+| `defines` | string list | As `--define`: an entry may be a comma- or semicolon-separated list. |
 | `baseline` | string | Baseline file to compare with, relative to the config file's directory. See [BASELINES.md](BASELINES.md). |
 
 Unknown fields are rejected. An unreadable or invalid file, or a missing

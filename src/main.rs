@@ -227,16 +227,6 @@ struct CollectArgs {
     selection: SelectionArgs,
 }
 
-/// Split `--define` values on `,` and `;`, as MSBuild `DefineConstants` lists
-/// are written, trimming spaces. Empty entries are kept so they are rejected.
-fn split_defines(values: Vec<String>) -> Vec<String> {
-    values
-        .iter()
-        .flat_map(|v| v.split([',', ';']))
-        .map(|s| s.trim().to_owned())
-        .collect()
-}
-
 /// Dispatch the reserved collection command while leaving ordinary scan argv unchanged.
 fn execute() -> Result<bool> {
     if std::env::args_os().nth(1).is_some_and(|a| a == "collect") {
@@ -257,7 +247,7 @@ fn execute() -> Result<bool> {
                 respect_ignore_files: args.selection.no_ignore.then_some(false),
                 include: args.selection.include,
                 exclude: args.selection.exclude,
-                defines: split_defines(args.defines),
+                defines: config::split_defines(&args.defines),
                 ..Overrides::default()
             },
         );
@@ -304,7 +294,7 @@ fn run(args: Args) -> Result<bool> {
             respect_ignore_files: args.selection.no_ignore.then_some(false),
             include: args.selection.include,
             exclude: args.selection.exclude,
-            defines: split_defines(args.defines),
+            defines: config::split_defines(&args.defines),
             baseline: args.baseline,
             no_baseline: args.no_baseline,
         },

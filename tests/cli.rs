@@ -802,6 +802,36 @@ fn a_discovered_config_that_is_a_dangling_link_exits_two() {
 }
 
 #[test]
+fn config_defines_accept_lists_for_scan_and_collect() {
+    // Only `B` selects the branch that parses, and it is second in the list.
+    let source =
+        "class C {\n#if B\n int F(int x) {\n#else\n int F( {\n#endif\n  return x;\n }\n}\n";
+    let dir = config_dir(r#"{"version":1,"defines":["A ; B"]}"#);
+    fs::write(dir.path().join("a.cs"), source).unwrap();
+    let scanned = run(dir.path(), &[]);
+    assert!(scanned.status.success(), "{scanned:?}");
+    let evidence = dir.path().join("evidence.json");
+    let script = "import pathlib,sys; pathlib.Path(sys.argv[1], 'coverage.cobertura.xml').write_text('<coverage><sources/><packages><package><classes><class filename=\"a.cs\"><lines><line number=\"7\" hits=\"1\"/></lines></class></classes></package></packages></coverage>')";
+    let collected = Command::new(env!("CARGO_BIN_EXE_dotnet-crap"))
+        .args(["collect", "--root"])
+        .arg(dir.path())
+        .arg("--output")
+        .arg(&evidence)
+        .args(["--", "python3", "-c", script, "{results}"])
+        .output()
+        .unwrap();
+    assert!(collected.status.success(), "{collected:?}");
+    assert!(evidence.exists());
+    // An empty entry stays an error, as on the command line.
+    fs::write(
+        dir.path().join("dotnet-crap.json"),
+        r#"{"version":1,"defines":["B;"]}"#,
+    )
+    .unwrap();
+    assert_eq!(run(dir.path(), &[]).status.code(), Some(2));
+}
+
+#[test]
 fn explicit_config_errors_exit_two_and_name_the_file() {
     let dir = config_dir(r#"{"version":1}"#);
     let output = run(dir.path(), &["--config", "missing.json"]);
