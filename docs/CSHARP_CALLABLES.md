@@ -68,6 +68,10 @@ Every callable is one record. A nested callable is not charged to its owner:
   decisions do not add to the enclosing callable.
 - The enclosing callable's coverage ignores the lines in each nested callable's
   span, so a lambda's hit on a line does not count toward the indexer.
+- If that leaves the enclosing callable with no coverage point at all, as when
+  it is written on one line with its lambda, it is measured on the lines where
+  it has code of its own, even though it shares them. Comments, closing brackets,
+  `;` and `,` are not code of its own. The nested callable keeps those lines too.
 - Operators, conversions, destructors, and indexers cannot be nested inside
   another callable in valid C#, so ownership questions arise only from lambdas,
   anonymous methods, and local functions.
@@ -114,8 +118,9 @@ also left out; see [excluding callables by attribute](CONFIG.md#excluding-callab
   either path: the compiler resolves directive conditions, so only code inside
   the branches is scored.
 - Coverage ownership is line based. A line containing both a parent's code and
-  the start of a nested callable is excluded from the parent. This is the same
-  same-line ambiguity documented for all callables and is not resolved here.
+  part of a nested callable is excluded from the parent, unless the parent has
+  no coverage point on any other line. A shared line has one hit count, so it
+  cannot tell whether the parent, the nested callable or both ran.
 - Complexity is a syntax convention for these forms. It does not claim equality
   with a Roslyn or IDE metric.
 
@@ -169,7 +174,8 @@ The ownership regression supplies native line points on separate lines. The
 parent has one hit and one miss, the local function has one miss, and the lambda
 has one hit. Their coverage/CRAP pairs must be `0.5 / 4.125`, `0 / 12`, and
 `1 / 2`. Nested callable decisions and line evidence remain excluded from the
-parent. Same-line nesting is ambiguous.
+parent, which has points on lines of its own.
+[Same-line nesting](#ownership-and-nested-callables) is ambiguous.
 
 `PatternBranch.cs` contains an `if` with one `and` and one `or`, so its single
 method has complexity 4. The fixture records three points: the `if` line

@@ -206,8 +206,9 @@ owner-only permissions on Unix (normally 0600); callers can explicitly grant
 read access after successful collection if needed.
 
 Existing syntax ownership is retained: nested callables own their line ranges,
-and outer callables exclude nested ranges. Same-line nested callables remain
-ambiguous because Cobertura has no usable column ownership. This adapter does
+and outer callables exclude nested ranges, unless that leaves them without any
+point ([details](CSHARP_CALLABLES.md#ownership-and-nested-callables)). Same-line
+nested callables remain ambiguous because Cobertura has no usable column ownership. This adapter does
 not infer sequence points, branches, statement completeness, signatures, or
 compiler-generated callable identities. `--require-coverage` still means some
 supplied evidence for every callable. A callable without any supplied points
