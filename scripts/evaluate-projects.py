@@ -425,6 +425,8 @@ def clear_outputs(out_dir: Path, name: str) -> None:
 
 def run_project(project: dict, binary: Path, work_dir: Path, out_dir: Path) -> dict:
     """Run the whole evaluation for one project and always return a summary."""
+    # Child processes run in the checkout, so relative paths would change meaning.
+    binary, work_dir, out_dir = binary.absolute(), work_dir.absolute(), out_dir.absolute()
     out_dir.mkdir(parents=True, exist_ok=True)
     name = project["name"]
     clear_outputs(out_dir, name)
