@@ -74,7 +74,8 @@ outputs:
     description: >-
       Number of reported callables that would fail the score gate with
       --fail-on-score (above the threshold, and new or worse when a baseline
-      is used), whether or not that flag is passed. Set when scan is true and
+      is used), whether or not that flag is passed. 0 with --write-baseline,
+      which accepts every score. Set when scan is true and
       the release is 2.1.0 or later.
     value: ${{ steps.scan.outputs.violations }}
 runs:

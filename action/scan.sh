@@ -30,10 +30,13 @@ done <<< "${DOTNET_CRAP_ACTION_ARGS:-}"
 # ungated-violations warning. Older releases and `collect` (which must stay the
 # first argument) run exactly as before.
 gated=false
+accepted=false
 for arg in ${args[@]+"${args[@]}"}; do
   # After `--`, every argument is a path, even one spelled like the flag.
   if [[ "$arg" == -- ]]; then break; fi
   if [[ "$arg" == --fail-on-score ]]; then gated=true; fi
+  # Writing a baseline accepts every score, so no callable would fail the gate.
+  if [[ "$arg" == --write-baseline || "$arg" == --write-baseline=* ]]; then accepted=true; fi
 done
 extra=()
 json=
@@ -101,7 +104,7 @@ if [[ -n "$json" && -f "$json" ]]; then
     summary_file=
     if [[ "$summary" == true ]]; then summary_file=${GITHUB_STEP_SUMMARY:-}; fi
     helper="$(dirname "${BASH_SOURCE[0]}")/summary.py"
-    python3 -I -X utf8 "$helper" "$json" "$status" "$gated" "$summary_file" "$GITHUB_OUTPUT" \
+    python3 -I -X utf8 "$helper" "$json" "$status" "$gated" "$accepted" "$summary_file" "$GITHUB_OUTPUT" \
       || echo "::warning title=dotnet-crap scan::could not summarize the JSON report"
   else
     echo "::warning title=dotnet-crap scan::python3 is not available; no job summary was written"
