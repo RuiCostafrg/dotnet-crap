@@ -744,3 +744,25 @@ fn reports_dir_created_during_collection_is_not_replaced() {
         .collect();
     assert!(leftovers.is_empty(), "{leftovers:?}");
 }
+
+#[test]
+/// A selected directory that an ignore file excludes is collected.
+fn collect_selects_a_named_ignored_directory() {
+    let (_dir, mut options) = fixture(REPORT);
+    fs::create_dir_all(options.root.join("gen/api")).unwrap();
+    fs::write(
+        options.root.join("gen/api/D.cs"),
+        "class D { int F() => 1; }",
+    )
+    .unwrap();
+    fs::write(options.root.join(".gitignore"), "gen/\n").unwrap();
+    options.paths = vec!["C.cs".into(), "gen/api".into()];
+    options.command[2] = REPORT.replace(
+        "</classes>",
+        r#"<class filename="gen/api/D.cs"><lines><line number="1" hits="2"/></lines></class></classes>"#,
+    )
+    .into();
+    collect(&options).unwrap();
+    let native: Value = serde_json::from_slice(&fs::read(&options.output).unwrap()).unwrap();
+    assert_eq!(native["files"]["gen/api/D.cs"]["lines"]["1"], 2);
+}

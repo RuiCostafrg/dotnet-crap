@@ -78,8 +78,14 @@ the command line **replaces** the config list; it is not merged.
   are never applied. A git repository is not required.
 - When a subdirectory is selected (for example `src`), the root's ignore files
   still apply.
-- A file named explicitly on the command line is selected even if an ignore
-  file excludes it. Directories are walked with the rules.
+- A file or directory named explicitly on the command line is selected even if
+  an ignore file excludes it or a directory above it. Inside such a directory, the
+  rules that exclude it are lifted. Every other rule still applies, such as
+  `*.tmp.cs` or a nested `.gitignore`. A pattern for the contents only, such as
+  `generated/*`, does not exclude `generated` itself, so it still applies when
+  `generated` is named. Versions up to 2.6.1 selected nothing from an ignored
+  directory.
+- Ignored directories reached only by walking, as from `.`, are still skipped.
 - `bin`, `obj` and `.git` directories, symlinks, non-`.cs` files and
   `.g.cs` / `.generated.cs` / `.designer.cs` files are always skipped.
 - `--no-ignore` (or `"respect_ignore_files": false`) disables ignore files.

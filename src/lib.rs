@@ -100,8 +100,9 @@ pub struct ScanOptions {
     /// counted in `Report::coverage_excluded`. Defaults to `false`.
     pub skip_coverage_excluded: bool,
     /// Honor `.gitignore` and `.ignore` files at the root and below while
-    /// walking directories. Files named explicitly in `paths` are still
-    /// selected. Defaults to `true`; `false` disables ignore files entirely.
+    /// walking directories. Files and directories named explicitly in `paths`
+    /// are selected even when a rule excludes them; other rules still apply
+    /// inside such a directory. Defaults to `true`; `false` disables ignore files entirely.
     pub respect_ignore_files: bool,
     /// Gitignore-style patterns relative to the root. When non-empty, a
     /// selected file must match at least one. Applies to explicit files too.

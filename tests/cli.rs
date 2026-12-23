@@ -778,6 +778,29 @@ fn no_ignore_and_gitignore_are_honored() {
 }
 
 #[test]
+fn a_named_ignored_folder_is_scanned() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = "class C { int F() => 1; }";
+    for file in ["src/a.cs", "src/gen/b.cs", "src/gen/api/c.cs"] {
+        let path = dir.path().join(file);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, source).unwrap();
+    }
+    fs::write(dir.path().join(".gitignore"), "gen/\n").unwrap();
+    let scored = |paths: &[&str]| {
+        let output = run(dir.path(), &[paths, &["--format", "json"]].concat());
+        assert!(output.status.success(), "{output:?}");
+        scored_files(&output)
+    };
+    assert_eq!(scored(&[]), ["src/a.cs"]);
+    assert_eq!(scored(&["src/gen/api"]), ["src/gen/api/c.cs"]);
+    assert_eq!(
+        scored(&["src", "src/gen", "src/gen/api"]),
+        ["src/a.cs", "src/gen/api/c.cs", "src/gen/b.cs"]
+    );
+}
+
+#[test]
 fn no_config_ignores_an_invalid_discovered_file() {
     let dir = config_dir("{ not json");
     assert_eq!(run(dir.path(), &[]).status.code(), Some(2));
