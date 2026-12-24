@@ -1408,29 +1408,9 @@ fn changed_since_scores_only_files_changed_from_the_merge_base() {
 fn named_paths_that_are_not_regular_files_are_skipped() {
     let dir = tempfile::tempdir().unwrap();
     fs::write(dir.path().join("a.cs"), "class C { int F() => 1; }").unwrap();
-    let made = Command::new("mkfifo")
-        .arg(dir.path().join("x.cs"))
-        .status()
-        .unwrap();
-    assert!(made.success());
-    let mut child = Command::new(env!("CARGO_BIN_EXE_dotnet-crap"))
-        .arg("--root")
-        .arg(dir.path())
-        .args(["x.cs", "a.cs", "--format", "json"])
-        .stdout(std::process::Stdio::piped())
-        .spawn()
-        .unwrap();
+    mkfifo(&dir.path().join("x.cs"));
     // Reading the FIFO would block, so a regression fails here instead of hanging.
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
-    while child.try_wait().unwrap().is_none() {
-        if std::time::Instant::now() >= deadline {
-            child.kill().unwrap();
-            child.wait().unwrap();
-            panic!("the scan did not finish");
-        }
-        std::thread::sleep(std::time::Duration::from_millis(20));
-    }
-    let output = child.wait_with_output().unwrap();
+    let output = run_within_deadline(dir.path(), &["x.cs", "a.cs", "--format", "json"]);
     assert!(output.status.success(), "{output:?}");
     assert_eq!(scored_files(&output), ["a.cs"]);
 }
@@ -1515,6 +1495,127 @@ fn refused_destinations_fail_before_any_output_is_written() {
     let output = run(root, &["--output", &out, "--report", &report("old.json")]);
     assert!(output.status.success(), "{output:?}");
     assert_ne!(fs::read(root.join("old.json")).unwrap(), b"old");
+}
+
+/// Run a scan that must not block, and fail instead of hanging if it does.
+#[cfg(unix)]
+fn run_within_deadline(root: &std::path::Path, args: &[&str]) -> std::process::Output {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_dotnet-crap"))
+        .arg("--root")
+        .arg(root)
+        .args(args)
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    while child.try_wait().unwrap().is_none() {
+        if std::time::Instant::now() >= deadline {
+            child.kill().unwrap();
+            child.wait().unwrap();
+            panic!("the scan did not finish: {args:?}");
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    child.wait_with_output().unwrap()
+}
+
+#[cfg(unix)]
+fn mkfifo(path: &std::path::Path) {
+    assert!(Command::new("mkfifo").arg(path).status().unwrap().success());
+}
+
+#[test]
+fn the_note_on_ignored_folders_considers_changed_files_only() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::create_dir(root.join("gen")).unwrap();
+    fs::write(root.join("gen/a.cs"), "class C { int F() => 1; }").unwrap();
+    git(root, &["init", "-q"]);
+    git(root, &["add", "."]);
+    git(root, &["commit", "-q", "-m", "base"]);
+    fs::write(root.join(".gitignore"), "gen/*\n").unwrap();
+    let args = ["gen", "--changed-since", "HEAD"];
+    let unchanged = run(root, &args);
+    assert!(unchanged.status.success(), "{unchanged:?}");
+    assert!(unchanged.stderr.is_empty(), "{unchanged:?}");
+    fs::write(root.join("gen/a.cs"), "class C { int F() => 2; }").unwrap();
+    let changed = run(root, &args);
+    assert!(
+        String::from_utf8_lossy(&changed.stderr).contains("--no-ignore"),
+        "{changed:?}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn an_ignore_file_that_is_a_pipe_does_not_block_a_named_ignored_folder() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::create_dir(dir.path().join("gen")).unwrap();
+    fs::write(dir.path().join("gen/a.cs"), "class C { int F() => 1; }").unwrap();
+    fs::write(dir.path().join(".gitignore"), "gen/\n").unwrap();
+    mkfifo(&dir.path().join("gen/.gitignore"));
+    let output = run_within_deadline(dir.path(), &["gen", "--format", "json"]);
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(scored_files(&output), ["gen/a.cs"]);
+}
+
+#[cfg(unix)]
+#[test]
+fn destinations_that_are_not_regular_files_are_refused_without_opening_them() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("a.cs"), "class C { int F() => 1; }").unwrap();
+    let path = |name: &str| dir.path().join(name).to_str().unwrap().to_owned();
+    mkfifo(&dir.path().join("one"));
+    mkfifo(&dir.path().join("two"));
+    for args in [
+        &["--output", &path("one")][..],
+        &[
+            "--output",
+            &path("one"),
+            "--report",
+            &format!("json={}", path("two")),
+        ],
+    ] {
+        let output = run_within_deadline(dir.path(), args);
+        assert_eq!(output.status.code(), Some(2), "{output:?}");
+        assert!(String::from_utf8_lossy(&output.stderr).contains("regular file"));
+    }
+}
+
+/// The checks before the scan must not consume a coverage input that can be
+/// read only once.
+#[cfg(unix)]
+#[test]
+fn coverage_from_a_pipe_is_read_only_by_the_scan() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = "class C { int F() => 1; }";
+    fs::write(dir.path().join("a.cs"), source).unwrap();
+    let hash = hex::encode(Sha256::digest(source.as_bytes()));
+    let pipe = dir.path().join("coverage.fifo");
+    mkfifo(&pipe);
+    let out = dir.path().join("out.txt");
+    fs::write(&out, "old").unwrap();
+    let mut writer = Command::new("sh")
+        .args(["-c", r#"printf '%s' "$1" > "$2""#, "writer"])
+        .arg(format!(
+            r#"{{"version":1,"files":{{"a.cs":{{"sha256":"{hash}","lines":{{"1":1}}}}}}}}"#
+        ))
+        .arg(&pipe)
+        .spawn()
+        .unwrap();
+    let args = [
+        "--coverage",
+        pipe.to_str().unwrap(),
+        "--output",
+        out.to_str().unwrap(),
+    ];
+    let output = std::panic::catch_unwind(|| run_within_deadline(dir.path(), &args));
+    let _ = writer.kill();
+    writer.wait().unwrap();
+    let output = output.unwrap();
+    assert!(output.status.success(), "{output:?}");
+    assert!(fs::read_to_string(out).unwrap().contains("coverage=100.0%"));
 }
 
 /// Input errors keep their own messages when a destination already exists.

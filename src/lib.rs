@@ -388,14 +388,16 @@ fn scan_impl(
             exclude: &args.exclude,
         },
     )?;
-    let files: Vec<PathBuf> = selected.files.into_iter().collect();
-    let files = match &args.changed_since {
-        Some(revision) => {
-            let changed = changed::files(&root, revision)?;
-            files.into_iter().filter(|f| changed.contains(f)).collect()
+    let mut files: Vec<PathBuf> = selected.files.into_iter().collect();
+    let mut emptied = selected.emptied;
+    if let Some(revision) = &args.changed_since {
+        let changed = changed::files(&root, revision)?;
+        files.retain(|f| changed.contains(f));
+        for ignored in emptied.values_mut() {
+            ignored.retain(|f| changed.contains(f));
         }
-        None => files,
-    };
+    }
+    emptied.retain(|_, ignored| !ignored.is_empty());
     // Checked after the root, coverage and paths, so those errors keep their
     // precedence over a symbol that only matters to the fallback.
     if let Some(symbol) = args.defines.iter().find(|s| !preprocess::is_symbol(s)) {
@@ -522,7 +524,7 @@ fn scan_impl(
         fail_on_empty: args.fail_on_empty,
         jobs,
         resolved,
-        emptied: selected.emptied.into_iter().collect(),
+        emptied: emptied.into_keys().collect(),
     };
     result.verify_sources()?;
     Ok((result, sources))

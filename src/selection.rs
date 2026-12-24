@@ -6,7 +6,7 @@ use ignore::{
     WalkBuilder,
 };
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
 };
 use walkdir::WalkDir;
@@ -101,7 +101,13 @@ impl Rules {
     fn read(dir: &Path, named: &Path) -> Self {
         let between: Vec<&Path> = named.ancestors().take_while(|p| *p != dir).collect();
         let compile = |name: &str| {
-            let text = std::fs::read(dir.join(name)).unwrap_or_default();
+            // Links are followed, as in the ordinary walk. A FIFO would block.
+            let path = dir.join(name);
+            let text = if path.is_file() {
+                std::fs::read(path).unwrap_or_default()
+            } else {
+                Vec::new()
+            };
             let text = text.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&text);
             let mut rules = GitignoreBuilder::new(dir);
             for line in text.split(|&byte| byte == b'\n') {
@@ -199,8 +205,8 @@ fn walk_all(
 pub(crate) struct Selection {
     pub(crate) files: BTreeSet<PathBuf>,
     /// Directories given as inputs, as written, that select no file only
-    /// because ignore files exclude every eligible one.
-    pub(crate) emptied: BTreeSet<PathBuf>,
+    /// because ignore files exclude every eligible one, with those files.
+    pub(crate) emptied: BTreeMap<PathBuf, Vec<PathBuf>>,
 }
 
 /// Resolve inputs against the canonical root and collect eligible `.cs` files.
@@ -217,7 +223,7 @@ pub(crate) fn select(root: &Path, paths: &[PathBuf], filters: &Filters<'_>) -> R
                 .is_ok_and(|relative| patterns.allows(relative))
     };
     let mut files = BTreeSet::new();
-    let mut emptied = BTreeSet::new();
+    let mut emptied = BTreeMap::new();
     for path in if paths.is_empty() {
         vec![PathBuf::from(".")]
     } else {
@@ -290,13 +296,13 @@ pub(crate) fn select(root: &Path, paths: &[PathBuf], filters: &Filters<'_>) -> R
                 walk_ignored(root, &candidate, &mut keep)?;
             }
             // Only for the note, so an entry that cannot be read is no error.
-            if !paths.is_empty()
-                && !found
-                && walk_all(&candidate)
+            if !paths.is_empty() && !found {
+                let ignored: Vec<PathBuf> = walk_all(&candidate)
                     .flatten()
-                    .any(|e| e.file_type().is_file() && eligible(e.path()))
-            {
-                emptied.insert(path);
+                    .filter(|e| e.file_type().is_file() && eligible(e.path()))
+                    .map(walkdir::DirEntry::into_path)
+                    .collect();
+                emptied.insert(path, ignored);
             }
         } else {
             for entry in walk_all(&candidate) {

@@ -19,9 +19,11 @@
   missing file, exits with code 2 instead of being ignored.
 - Fix: `defines` in the config accepts comma- and semicolon-separated lists, as
   `--define` does.
-- Fix: an output that would replace an input or a C# source, or that is a folder,
-  is refused before the scan. A bad `--report` used to fail after `--output` was
-  written.
+- Fix: an output that would replace an input or a C# source, or that is not a
+  regular file, is refused before the scan. A bad `--report` used to fail after
+  `--output` was written.
+- Fix: `--coverage` can be a named pipe when the output file already exists. The
+  check for overwritten inputs used to block on it.
 - Fix: `collect` refuses a `..` after `{results}`, which let the test command
   write outside the private results folder.
 - Fix: naming a FIFO or socket called `x.cs` no longer hangs the scan. It is

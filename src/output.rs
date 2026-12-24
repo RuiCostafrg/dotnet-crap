@@ -16,10 +16,11 @@ pub fn write_report(result: &crate::ScanResult, rendered: &str, path: &Path) -> 
 }
 
 /// Reject every destination that publication would refuse: a C# source name, a
-/// symbolic link, a directory, a path without an existing parent directory, and
+/// symbolic link, a directory or another path that is not a regular file, a path without an existing parent directory, and
 /// a file that is one of `inputs` or any C# source under `root`, hard links
 /// included. Each destination comes with the label that names it in errors.
-/// Inputs that do not exist are left to their readers.
+/// Inputs that are not regular files are left to their readers: a pipe can be
+/// read only once.
 pub fn check_destinations(
     root: &Path,
     inputs: &[PathBuf],
@@ -43,8 +44,14 @@ pub fn check_destinations(
                 "{label} parent must be an existing directory: {shown}"
             );
         }
-        if path.exists() {
+        // Opening a FIFO or a device could block or have side effects.
+        if path.is_file() {
             existing.push((label, path, Handle::from_path(path).kind(ErrorKind::Io)?));
+        } else if path.exists() {
+            fail!(
+                Output,
+                "{label} must be a regular file if it exists: {shown}"
+            );
         }
     }
     if existing.is_empty() {
@@ -57,7 +64,7 @@ pub fn check_destinations(
             None => Ok(()),
         }
     };
-    for input in inputs.iter().filter(|input| input.exists()) {
+    for input in inputs.iter().filter(|input| input.is_file()) {
         reject(input, "an input")?;
     }
     // Also protect ignored/generated/unselected sources. Do not follow
@@ -108,13 +115,16 @@ pub(crate) fn publish(
 /// platform, because a case-insensitive file system would keep one file.
 pub fn same_destination(a: &Path, b: &Path) -> Result<bool> {
     // Existing files are compared by identity, which also catches hard links.
-    if a.exists() && b.exists() && same_file::is_same_file(a, b).kind(ErrorKind::Io)? {
+    if a.is_file() && b.is_file() && same_file::is_same_file(a, b).kind(ErrorKind::Io)? {
         return Ok(true);
     }
-    let same_parent = same_file::is_same_file(destination_parent(a), destination_parent(b))
-        .kind(ErrorKind::Io)?;
-    let lower = |path: &Path| Some(path.file_name()?.to_str()?.to_lowercase());
-    let same_name = a.file_name() == b.file_name() || lower(a).is_some() && lower(a) == lower(b);
+    // Canonical paths need no permission to list the directory.
+    let parent = |path: &Path| destination_parent(path).canonicalize();
+    let same_parent = parent(a).kind(ErrorKind::Io)? == parent(b).kind(ErrorKind::Io)?;
+    let name = |path: &Path| path.file_name().unwrap_or_default().to_owned();
+    let lower = |path: &Path| Some(name(path).to_str()?.to_lowercase());
+    let same_name = name(a).eq_ignore_ascii_case(name(b))
+        || lower(a).is_some_and(|lowered| lower(b) == Some(lowered));
     Ok(same_parent && same_name)
 }
 
@@ -143,6 +153,20 @@ mod tests {
         let path = |name: &[u8]| dir.path().join(std::ffi::OsStr::from_bytes(name));
         assert!(same_destination(&path(b"a\xff"), &path(b"a\xff")).unwrap());
         assert!(!same_destination(&path(b"a\xff"), &path(b"a\xfe")).unwrap());
+        assert!(same_destination(&path(b"a\xff.json"), &path(b"A\xff.JSON")).unwrap());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_directory_that_cannot_be_listed_can_still_receive_outputs() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let sub = dir.path().join("write-only");
+        std::fs::create_dir(&sub).unwrap();
+        std::fs::set_permissions(&sub, std::fs::Permissions::from_mode(0o300)).unwrap();
+        assert!(!same_destination(&sub.join("a"), &sub.join("b")).unwrap());
+        assert!(same_destination(&sub.join("a"), &sub.join("A")).unwrap());
+        std::fs::set_permissions(&sub, std::fs::Permissions::from_mode(0o700)).unwrap();
     }
 
     #[test]
