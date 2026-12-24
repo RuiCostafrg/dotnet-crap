@@ -555,6 +555,75 @@ fn span_coverage(
     (total > 0).then(|| hit as f64 / total as f64)
 }
 
+/// Count the points, and those with hits, on the lines where `callable_node`
+/// has code of its own. This is the fallback for a callable whose every point
+/// lies in a nested callable's line span, such as a method and a lambda written
+/// on one line.
+///
+/// Comments, closing brackets, `;` and `,` do not make a line the callable's
+/// own: the `});` after a multi-line lambda says nothing about where the
+/// enclosing code ran.
+fn own_line_counts(view: View<'_>, callable_node: Node<'_>, cov: &CoverageIndex) -> (usize, usize) {
+    let (start, end) = (view.start(callable_node), view.end(callable_node));
+    if cov.count(start.row + 1, end.row + 1).0 == 0 {
+        return (0, 0);
+    }
+    let mut lines = std::collections::BTreeSet::new();
+    let mut cursor = view.cursor(callable_node);
+    // The root is never skipped, so a callable's walk ends at the nested ones
+    // and walking every callable of a file visits each node once.
+    let mut enter = cursor.goto_first_child();
+    while enter {
+        let node = cursor.node();
+        let skipped = callable(node)
+            || matches!(
+                node.kind(),
+                "comment" | "documentation_comment" | ")" | "]" | "}" | ";" | ","
+            );
+        if !skipped {
+            if cursor.goto_first_child() {
+                continue;
+            }
+            lines.extend(view.start(node).row + 1..=view.end(node).row + 1);
+        }
+        while !cursor.goto_next_sibling() {
+            enter = cursor.goto_parent();
+            if !enter {
+                break;
+            }
+        }
+    }
+    lines.into_iter().fold((0, 0), |(total, hit), line| {
+        let (point, covered) = cov.count(line, line);
+        (total + point, hit + covered)
+    })
+}
+
+/// Give each item without coverage the points on its own lines, if any.
+fn cover_shared_lines(
+    view: View<'_>,
+    nodes: &[Node<'_>],
+    items: &mut [Item],
+    cov: Option<&CoverageIndex>,
+) {
+    let Some(cov) = cov else { return };
+    for (item, &node) in items.iter_mut().zip(nodes) {
+        if item.coverage.is_none() {
+            let (total, hit) = own_line_counts(view, node, cov);
+            if total > 0 {
+                set_coverage(item, hit as f64 / total as f64);
+            }
+        }
+    }
+}
+
+/// Record `coverage` and the CRAP score it gives.
+fn set_coverage(item: &mut Item, coverage: f64) {
+    let missed = 1.0 - coverage;
+    item.coverage = Some(coverage);
+    item.crap = f64::from(item.complexity).powi(2) * missed.powi(3) + f64::from(item.complexity);
+}
+
 /// A preprocessor directive's `condition` expression, which the compiler
 /// evaluates before the program runs and so contributes no decision point.
 fn directive_condition(n: Node<'_>) -> Option<Node<'_>> {
@@ -870,7 +939,8 @@ fn conditional_lines(source: &str) -> Option<Vec<bool>> {
 }
 
 /// A callable met by [`complete_coverage`]'s walk.
-struct Owned {
+struct Owned<'t> {
+    node: Node<'t>,
     /// Start position and kind, which identify the callable's item.
     key: (usize, usize, String),
     depth: usize,
@@ -887,6 +957,8 @@ struct Owned {
 /// lines are the first lines of the statements in [`EXECUTABLE`] and of arrow
 /// and lambda expression bodies that the callable owns, outside nested
 /// callables' line spans and outside conditional-compilation regions. A
+/// callable whose points all lie in those spans is measured on its own lines
+/// instead (see [`own_line_counts`]), so its executable lines there count too. A
 /// callable with no coverage point at all keeps absent coverage.
 pub(crate) fn complete_coverage<'t>(
     kinds: &KindTable,
@@ -899,8 +971,8 @@ pub(crate) fn complete_coverage<'t>(
     let Some(conditional) = conditional_lines(source) else {
         return;
     };
-    let mut done: HashMap<(usize, usize, String), Owned> = HashMap::new();
-    let mut open: Vec<Owned> = Vec::new();
+    let mut done: HashMap<(usize, usize, String), Owned<'t>> = HashMap::new();
+    let mut open: Vec<Owned<'t>> = Vec::new();
     let mut stack = vec![(view.root(), 0usize)];
     while let Some((node, depth)) = stack.pop() {
         while open.last().is_some_and(|o| o.depth >= depth) {
@@ -924,6 +996,7 @@ pub(crate) fn complete_coverage<'t>(
                 }
             }
             open.push(Owned {
+                node,
                 key: (start.row + 1, start.column + 1, node.kind().to_owned()),
                 depth,
                 lines,
@@ -944,8 +1017,12 @@ pub(crate) fn complete_coverage<'t>(
         let Some(owned) = done.get(&(item.line, item.column, item.kind.clone())) else {
             continue;
         };
-        let ranges = merge_ranges(owned.excluded.clone());
-        let (total, hit) = span_counts(cov, item.line, item.end_line, &ranges);
+        let mut ranges = merge_ranges(owned.excluded.clone());
+        let (mut total, mut hit) = span_counts(cov, item.line, item.end_line, &ranges);
+        if total == 0 {
+            (total, hit) = own_line_counts(view, owned.node, cov);
+            ranges.clear();
+        }
         if total == 0 {
             continue;
         }
@@ -964,11 +1041,7 @@ pub(crate) fn complete_coverage<'t>(
         if missing.is_empty() {
             continue;
         }
-        let coverage = hit as f64 / (total + missing.len()) as f64;
-        let missed = 1.0 - coverage;
-        item.coverage = Some(coverage);
-        item.crap =
-            f64::from(item.complexity).powi(2) * missed.powi(3) + f64::from(item.complexity);
+        set_coverage(item, hit as f64 / (total + missing.len()) as f64);
         item.unevidenced_lines = missing;
     }
 }
@@ -1005,6 +1078,7 @@ pub(crate) fn collect<'t>(
     let mut nodes = Vec::new();
     if single_pass(kinds, view, source, file, cov, out, &mut nodes, budgets).is_ok() {
         seal(view, &nodes, &mut out[len..], source);
+        cover_shared_lines(view, &nodes, &mut out[len..], cov);
         return Ok(Traversal::SinglePass);
     }
     out.truncate(len);
@@ -1298,6 +1372,7 @@ fn collect_reference<'t>(
         open_scope(&mut scopes, kind, Some(&name), n, source, depth);
     }
     seal(view, &callables, &mut out[len..], source);
+    cover_shared_lines(view, &callables, &mut out[len..], cov);
     Ok(())
 }
 #[cfg(test)]
@@ -2508,6 +2583,74 @@ class C<T> {
         let items = completed(source, &[(3, 1), (4, 1), (5, 0)]);
         assert!(items[0].unevidenced_lines.is_empty());
         assert_eq!(items[0].coverage, Some(2.0 / 3.0));
+    }
+
+    /// The coverage of the item named `name`.
+    fn coverage_of(items: &[Item], name: &str) -> Option<f64> {
+        items.iter().find(|i| i.name == name).unwrap().coverage
+    }
+
+    #[test]
+    fn a_callable_sharing_every_covered_line_is_measured_on_its_own_lines() {
+        for (source, name) in [
+            ("class C {\n public int this[string k] => Score(k, s => s.Length > 3 ? 1 : 0);\n}\n", "this[string]"),
+            ("class C {\n int F(string k) { return Score(k, s => s.Length > 3 ? 1 : 0); }\n}\n", "F"),
+            ("class C {\n int F() { int L() => 1; return L(); }\n}\n", "F"),
+        ] {
+            for (hits, coverage) in [(1, 1.0), (0, 0.0)] {
+                let items = completed(source, &[(2, hits)]);
+                assert_eq!(coverage_of(&items, name), Some(coverage), "{source}");
+                assert!(unevidenced(&items, name).is_empty(), "{source}");
+                let complexity = f64::from(items[0].complexity);
+                let missed = 1.0 - coverage;
+                assert_eq!(items[0].crap, complexity * complexity * missed + complexity);
+            }
+            // A point on another callable's line is still no evidence.
+            assert_eq!(coverage_of(&completed(source, &[(1, 1), (3, 1)]), name), None);
+        }
+    }
+
+    #[test]
+    fn a_callable_with_a_line_outside_nested_spans_ignores_the_shared_ones() {
+        // Line 3 holds the lambda, whose miss stays the lambda's.
+        let source = "class C {\n int F()\n { G(() => 1);\n  return 2;\n }\n}\n";
+        let items = completed(source, &[(3, 0), (4, 1)]);
+        assert_eq!(coverage_of(&items, "F"), Some(1.0));
+        assert_eq!(coverage_of(&items, "lambda_expression"), Some(0.0));
+    }
+
+    #[test]
+    fn only_lines_with_code_of_the_callable_itself_are_its_own() {
+        // Line 2: the call. Lines 3 and 4: the lambda alone, and a comment.
+        // Line 5: the lambda's end and another argument of the call.
+        let source = "class C {\n int F() => G(() => {\n   A();\n  /* F */ B();\n  }, 7);\n}\n";
+        assert_eq!(
+            coverage_of(&completed(source, &[(2, 1), (3, 0), (4, 0), (5, 0)]), "F"),
+            Some(0.5)
+        );
+        let closers = "class C {\n int F() => G[H(() => {\n   A();\n  })];\n}\n";
+        assert_eq!(
+            coverage_of(&completed(closers, &[(2, 1), (3, 0), (4, 0)]), "F"),
+            Some(1.0)
+        );
+        assert_eq!(
+            coverage_of(&completed(closers, &[(3, 1), (4, 1)]), "F"),
+            None
+        );
+        // Line 4 is owned only by the end of a token that starts on line 2.
+        let text = "class C {\n string F() => G(() => 1, @\"a\nb\nc\", () => {\n  });\n}\n";
+        assert_eq!(
+            coverage_of(&completed(text, &[(2, 0), (4, 1)]), "F"),
+            Some(0.5)
+        );
+    }
+
+    #[test]
+    fn shared_lines_count_with_executable_lines_that_have_no_point() {
+        let source = "class C {\n void F() {\n  G(() => 1);\n  G(() => 2);\n  H();\n }\n}\n";
+        let items = completed(source, &[(3, 1)]);
+        assert_eq!(unevidenced(&items, "F"), [4, 5]);
+        assert_eq!(coverage_of(&items, "F"), Some(1.0 / 3.0));
     }
 
     #[test]

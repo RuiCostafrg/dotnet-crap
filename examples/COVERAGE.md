@@ -39,8 +39,11 @@ directive, or for a file scored from conditional-compilation-resolved text
 may differ from the build's. A callable with
 no supplied points has absent coverage, scored as 0%; enabling
 `--require-coverage` makes absent evidence a gate failure. Nested callable line
-spans belong to the nested callable and are excluded from the parent. Callables
-sharing a source line are ambiguous; put them on separate lines for this MVP.
+spans belong to the nested callable and are excluded from the parent, unless
+that leaves the parent without any point: it then uses the
+[lines it shares](../docs/CSHARP_CALLABLES.md#ownership-and-nested-callables).
+A shared line has one hit count, so put callables on separate lines to tell them
+apart.
 
 JSON output uses fractions from 0 to 1. CRAP is
 `complexity² × (1 − coverage)³ + complexity`. Missing coverage is never 100%.

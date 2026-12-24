@@ -6,7 +6,7 @@ use ignore::{
     WalkBuilder,
 };
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
 };
 use walkdir::WalkDir;
@@ -88,35 +88,156 @@ fn is_source_name(path: &Path) -> bool {
     !name.ends_with(".g.cs") && !name.ends_with(".generated.cs") && !name.ends_with(".designer.cs")
 }
 
+/// The ignore rules one directory adds for everything below it.
+struct Rules {
+    ignore: Gitignore,
+    gitignore: Gitignore,
+}
+
+impl Rules {
+    /// Read the ignore files of `dir`, leaving out every rule that excludes
+    /// `named` or a directory between it and `dir`. Lines that are not valid
+    /// rules are skipped, as the ordinary walk does.
+    fn read(dir: &Path, named: &Path) -> Self {
+        let between: Vec<&Path> = named.ancestors().take_while(|p| *p != dir).collect();
+        let compile = |name: &str| {
+            // Links are followed, as in the ordinary walk. A FIFO would block.
+            let path = dir.join(name);
+            let text = if path.is_file() {
+                std::fs::read(path).unwrap_or_default()
+            } else {
+                Vec::new()
+            };
+            let text = text.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&text);
+            let mut rules = GitignoreBuilder::new(dir);
+            for line in text.split(|&byte| byte == b'\n') {
+                let line = line.strip_suffix(b"\r").unwrap_or(line);
+                let Ok(line) = std::str::from_utf8(line) else {
+                    continue;
+                };
+                let mut alone = GitignoreBuilder::new(dir);
+                let excludes_named = alone.add_line(None, line).is_ok()
+                    && alone.build().is_ok_and(|rule| {
+                        between.iter().any(|p| rule.matched(p, true).is_ignore())
+                    });
+                if !excludes_named {
+                    // An invalid line adds no rule.
+                    let _ = rules.add_line(None, line);
+                }
+            }
+            rules.build().unwrap_or_else(|_| Gitignore::empty())
+        };
+        Self {
+            ignore: compile(".ignore"),
+            gitignore: compile(".gitignore"),
+        }
+    }
+}
+
+/// Whether the rules of an entry's ancestors, outermost first, exclude it. The
+/// deepest file with a matching rule decides, and `.ignore` files are asked
+/// before `.gitignore` files, as in the ordinary walk.
+fn is_ignored(levels: &[Rules], path: &Path, is_dir: bool) -> bool {
+    let decide = |set: fn(&Rules) -> &Gitignore| {
+        levels
+            .iter()
+            .rev()
+            .map(|rules| set(rules).matched(path, is_dir))
+            .find(|found| !found.is_none())
+    };
+    decide(|rules| &rules.ignore)
+        .or_else(|| decide(|rules| &rules.gitignore))
+        .is_some_and(|found| found.is_ignore())
+}
+
+/// Visit the files below `named`, a directory that an ignore file excludes.
+/// The rules that exclude it are lifted, and all others from `root` down apply.
+fn walk_ignored(
+    root: &Path,
+    named: &Path,
+    mut keep: impl FnMut(&Path) -> Result<()>,
+) -> Result<()> {
+    let mut levels: Vec<Rules> = named
+        .ancestors()
+        .skip(1)
+        .take_while(|p| p.starts_with(root))
+        .map(|p| Rules::read(p, named))
+        .collect();
+    levels.reverse();
+    let above = levels.len();
+    let entries = walk(named).into_iter().filter_entry(|e| {
+        // Entries come in pre-order, so the levels kept here are the ancestors'.
+        levels.truncate(above + e.depth());
+        let is_dir = e.file_type().is_dir();
+        if e.file_type().is_symlink()
+            || is_dir && is_excluded_dir_name(&e.file_name().to_string_lossy())
+            || is_ignored(&levels, e.path(), is_dir)
+        {
+            return false;
+        }
+        if is_dir {
+            levels.push(Rules::read(e.path(), e.path()));
+        }
+        true
+    });
+    for entry in entries {
+        let e = entry.kind(ErrorKind::Io)?;
+        if e.file_type().is_file() {
+            keep(e.path())?;
+        }
+    }
+    Ok(())
+}
+
+/// Every entry below `dir` that is not always skipped, whatever ignore files say.
+fn walk_all(
+    dir: &Path,
+) -> impl Iterator<Item = std::result::Result<walkdir::DirEntry, walkdir::Error>> {
+    walk(dir).into_iter().filter_entry(|e| {
+        e.depth() == 0
+            || !(e.file_type().is_symlink()
+                || e.file_type().is_dir() && is_excluded_dir_name(&e.file_name().to_string_lossy()))
+    })
+}
+
+/// The files a scan reads, and what the caller may want to be told about them.
+#[derive(Debug)]
+pub(crate) struct Selection {
+    pub(crate) files: BTreeSet<PathBuf>,
+    /// Directories given as inputs, as written, that select no file only
+    /// because ignore files exclude every eligible one, with those files.
+    pub(crate) emptied: BTreeMap<PathBuf, Vec<PathBuf>>,
+}
+
 /// Resolve inputs against the canonical root and collect eligible `.cs` files.
 /// An empty input list selects the root; escaping the root is an error.
-pub(crate) fn select(
-    root: &Path,
-    paths: &[PathBuf],
-    filters: &Filters<'_>,
-) -> Result<BTreeSet<PathBuf>> {
+pub(crate) fn select(root: &Path, paths: &[PathBuf], filters: &Filters<'_>) -> Result<Selection> {
     let patterns = Patterns {
         include: compile(root, "include", filters.include)?,
         exclude: compile(root, "exclude", filters.exclude)?,
     };
-    let mut files = BTreeSet::new();
-    let mut keep = |path: &Path| -> Result<()> {
-        let relative = path.strip_prefix(root).kind(ErrorKind::InvalidInput)?;
-        if is_source_name(path) && patterns.allows(relative) {
-            files.insert(path.to_path_buf());
-        }
-        Ok(())
+    let eligible = |path: &Path| {
+        is_source_name(path)
+            && path
+                .strip_prefix(root)
+                .is_ok_and(|relative| patterns.allows(relative))
     };
+    let mut files = BTreeSet::new();
+    let mut emptied = BTreeMap::new();
     for path in if paths.is_empty() {
         vec![PathBuf::from(".")]
     } else {
         paths.to_vec()
     } {
-        let candidate = if path.is_absolute() {
-            path
-        } else {
-            root.join(path)
+        let mut found = false;
+        let mut keep = |path: &Path| -> Result<()> {
+            if eligible(path) {
+                found = true;
+                files.insert(path.to_path_buf());
+            }
+            Ok(())
         };
+        let candidate = root.join(&path);
         let candidate = candidate
             .canonicalize()
             .context(ErrorKind::InvalidInput, "invalid input path")?;
@@ -132,8 +253,11 @@ pub(crate) fn select(
             continue;
         }
         if !candidate.is_dir() {
-            // An explicitly named file bypasses ignore files.
-            keep(&candidate)?;
+            // An explicitly named file bypasses ignore files. A FIFO, socket
+            // or device is skipped, since reading it could block forever.
+            if candidate.is_file() {
+                keep(&candidate)?;
+            }
         } else if filters.respect_ignore_files {
             // Walk from the root so its ignore files apply, pruned to the selection.
             let walker = WalkBuilder::new(root)
@@ -159,19 +283,29 @@ pub(crate) fn select(
                     }
                 })
                 .build();
+            let mut reached = false;
             for entry in walker {
                 let e = entry.kind(ErrorKind::Io)?;
+                reached |= e.path() == candidate;
                 if e.file_type().is_some_and(|t| t.is_file()) && e.path().starts_with(&candidate) {
                     keep(e.path())?;
                 }
             }
+            if !reached {
+                // A named directory is walked even when it is ignored.
+                walk_ignored(root, &candidate, &mut keep)?;
+            }
+            // Only for the note, so an entry that cannot be read is no error.
+            if !paths.is_empty() && !found {
+                let ignored: Vec<PathBuf> = walk_all(&candidate)
+                    .flatten()
+                    .filter(|e| e.file_type().is_file() && eligible(e.path()))
+                    .map(walkdir::DirEntry::into_path)
+                    .collect();
+                emptied.insert(path, ignored);
+            }
         } else {
-            for entry in walk(&candidate).into_iter().filter_entry(|e| {
-                let n = e.file_name().to_string_lossy();
-                e.depth() == 0
-                    || !(e.file_type().is_symlink()
-                        || e.file_type().is_dir() && is_excluded_dir_name(n.as_ref()))
-            }) {
+            for entry in walk_all(&candidate) {
                 let e = entry.kind(ErrorKind::Io)?;
                 if e.file_type().is_file() {
                     keep(e.path())?;
@@ -179,7 +313,7 @@ pub(crate) fn select(
             }
         }
     }
-    Ok(files)
+    Ok(Selection { files, emptied })
 }
 
 #[cfg(test)]
@@ -219,7 +353,7 @@ mod tests {
 
     fn pick(root: &Path, paths: &[&str], filters: &Filters<'_>) -> Vec<String> {
         let paths: Vec<PathBuf> = paths.iter().map(PathBuf::from).collect();
-        names(root, select(root, &paths, filters).unwrap())
+        names(root, select(root, &paths, filters).unwrap().files)
     }
 
     #[test]
@@ -263,6 +397,131 @@ mod tests {
         fs::write(root.join(".gitignore"), "skip.cs\n").unwrap();
         assert_eq!(pick(&root, &["src/skip.cs"], &ON), ["src/skip.cs"]);
         assert_eq!(pick(&root, &["src"], &ON), ["src/a.cs"]);
+    }
+
+    #[test]
+    fn a_named_directory_is_walked_even_when_an_ignore_file_excludes_it() {
+        for rule in ["generated/", "/generated", "generated", "gener*", "*"] {
+            let (_d, root) = tree(&["generated/Api/a.cs", "generated/b.cs", "c.cs"]);
+            fs::write(root.join(".gitignore"), format!("{rule}\n")).unwrap();
+            assert_eq!(
+                pick(&root, &["generated"], &ON),
+                ["generated/Api/a.cs", "generated/b.cs"],
+                "{rule}"
+            );
+            assert_eq!(
+                pick(&root, &["generated/Api"], &ON),
+                ["generated/Api/a.cs"],
+                "{rule}"
+            );
+            // Reached only by walking, it is still skipped.
+            let walked = pick(&root, &[], &ON);
+            assert!(!walked.iter().any(|f| f.starts_with("gen")), "{rule}");
+        }
+        // Every rule that excludes the directory or a parent is lifted, also
+        // one that a later rule repeats, and in `.ignore` files.
+        let (_d, root) = tree(&["x/generated/Api/a.cs", "x/generated/Api/sub/b.cs"]);
+        fs::write(root.join(".gitignore"), "x/generated/**\nApi/\n").unwrap();
+        fs::write(root.join("x/.ignore"), "generated/*\n").unwrap();
+        assert_eq!(
+            pick(&root, &["x/generated/Api"], &ON),
+            ["x/generated/Api/a.cs", "x/generated/Api/sub/b.cs"]
+        );
+    }
+
+    #[test]
+    fn rules_that_match_below_a_named_ignored_directory_still_apply() {
+        let (_d, root) = tree(&[
+            "gen/a.cs",
+            "gen/a.tmp.cs",
+            "gen/keep.tmp.cs",
+            "gen/old/b.cs",
+            "gen/api/c.cs",
+            "gen/api/d.cs",
+            "gen/api/deep/d.cs",
+            "gen/zed/d.cs",
+            "gen/bin/e.cs",
+            "gen/obj/e.cs",
+            "gen/f.g.cs",
+        ]);
+        // A byte-order mark, a comment, an invalid line and an invalid glob.
+        fs::write(
+            root.join(".gitignore"),
+            b"\xef\xbb\xbf*.tmp.cs\r\n# note\n\xff\n[z-a\ngen/\n/gen/old/\n",
+        )
+        .unwrap();
+        fs::write(root.join("gen/.gitignore"), "!keep.tmp.cs\n").unwrap();
+        fs::write(root.join("gen/api/.gitignore"), "d.cs\n").unwrap();
+        let expected = [
+            "gen/a.cs",
+            "gen/api/c.cs",
+            "gen/keep.tmp.cs",
+            "gen/zed/d.cs",
+        ];
+        assert_eq!(pick(&root, &["gen"], &ON), expected);
+        // Overlapping arguments select each file once.
+        assert_eq!(pick(&root, &["gen", "gen/api", "."], &ON), expected);
+        // `.ignore` files win over `.gitignore` files at any depth.
+        fs::write(root.join(".ignore"), "keep.tmp.cs\n!d.cs\n").unwrap();
+        assert_eq!(
+            pick(&root, &["gen"], &ON),
+            [
+                "gen/a.cs",
+                "gen/api/c.cs",
+                "gen/api/d.cs",
+                "gen/api/deep/d.cs",
+                "gen/zed/d.cs"
+            ]
+        );
+        let include = globs(&["gen/api/**"]);
+        let exclude = globs(&["deep/"]);
+        let filters = Filters {
+            include: &include,
+            exclude: &exclude,
+            ..ON
+        };
+        assert_eq!(
+            pick(&root, &["gen"], &filters),
+            ["gen/api/c.cs", "gen/api/d.cs"]
+        );
+    }
+
+    #[test]
+    fn the_walk_of_an_ignored_directory_matches_the_ordinary_walk() {
+        let files = [
+            "gen/a.cs",
+            "gen/b.cs",
+            "gen/x/a.cs",
+            "gen/x/b.cs",
+            "gen/x/y/a.cs",
+            "gen/x/y/c.cs",
+            "gen/z/b.cs",
+        ];
+        for (outer, inner, deep) in [
+            ("a.cs\n", "", ""),
+            ("b.cs\n!x/\n", "!b.cs\n", "b.cs\n"),
+            ("/gen/x/\n", "", ""),
+            ("*.cs\n", "!/a.cs\n", "!b.cs\n"),
+            ("y\n", "z/\n", "!y/\nc.cs\n"),
+        ] {
+            let (_d, root) = tree(&files);
+            fs::write(root.join("gen/.gitignore"), inner).unwrap();
+            fs::write(root.join("gen/x/.gitignore"), deep).unwrap();
+            fs::write(root.join(".gitignore"), outer).unwrap();
+            let ordinary = pick(&root, &["gen"], &ON);
+            fs::write(root.join(".gitignore"), format!("{outer}/gen/\n")).unwrap();
+            assert_eq!(pick(&root, &["gen"], &ON), ordinary, "{outer:?}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn links_below_a_named_ignored_directory_are_skipped() {
+        let (_d, root) = tree(&["gen/a.cs", "real/b.cs"]);
+        std::os::unix::fs::symlink(root.join("real/b.cs"), root.join("gen/link.cs")).unwrap();
+        std::os::unix::fs::symlink(root.join("real"), root.join("gen/linkdir")).unwrap();
+        fs::write(root.join(".gitignore"), "gen/\n").unwrap();
+        assert_eq!(pick(&root, &["gen"], &ON), ["gen/a.cs"]);
     }
 
     #[test]

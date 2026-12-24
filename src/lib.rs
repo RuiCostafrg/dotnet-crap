@@ -100,8 +100,9 @@ pub struct ScanOptions {
     /// counted in `Report::coverage_excluded`. Defaults to `false`.
     pub skip_coverage_excluded: bool,
     /// Honor `.gitignore` and `.ignore` files at the root and below while
-    /// walking directories. Files named explicitly in `paths` are still
-    /// selected. Defaults to `true`; `false` disables ignore files entirely.
+    /// walking directories. Files and directories named explicitly in `paths`
+    /// are selected even when a rule excludes them; other rules still apply
+    /// inside such a directory. Defaults to `true`; `false` disables ignore files entirely.
     pub respect_ignore_files: bool,
     /// Gitignore-style patterns relative to the root. When non-empty, a
     /// selected file must match at least one. Applies to explicit files too.
@@ -158,6 +159,7 @@ pub struct ScanResult {
     jobs: usize,
     /// Baseline entries that match no failing callable now; empty without a baseline.
     resolved: Vec<baseline::Entry>,
+    emptied: Vec<PathBuf>,
 }
 impl ScanResult {
     /// Return the typed report.
@@ -172,6 +174,11 @@ impl ScanResult {
     /// baseline inputs, if supplied.
     pub fn input_paths(&self) -> &[PathBuf] {
         &self.input_paths
+    }
+    /// Return the directories in `ScanOptions::paths`, as written, that selected
+    /// no source only because ignore files exclude every eligible one.
+    pub fn directories_emptied_by_ignore_files(&self) -> &[PathBuf] {
+        &self.emptied
     }
     /// Whether `require_coverage` or `fail_on_empty` fails for this scan,
     /// whatever any baseline accepts.
@@ -372,7 +379,7 @@ fn scan_impl(
     if let Some(c) = &coverage {
         evidence::validate(c)?;
     }
-    let files: Vec<PathBuf> = selection::select(
+    let selected = selection::select(
         &root,
         &args.paths,
         &selection::Filters {
@@ -380,16 +387,17 @@ fn scan_impl(
             include: &args.include,
             exclude: &args.exclude,
         },
-    )?
-    .into_iter()
-    .collect();
-    let files = match &args.changed_since {
-        Some(revision) => {
-            let changed = changed::files(&root, revision)?;
-            files.into_iter().filter(|f| changed.contains(f)).collect()
+    )?;
+    let mut files: Vec<PathBuf> = selected.files.into_iter().collect();
+    let mut emptied = selected.emptied;
+    if let Some(revision) = &args.changed_since {
+        let changed = changed::files(&root, revision)?;
+        files.retain(|f| changed.contains(f));
+        for ignored in emptied.values_mut() {
+            ignored.retain(|f| changed.contains(f));
         }
-        None => files,
-    };
+    }
+    emptied.retain(|_, ignored| !ignored.is_empty());
     // Checked after the root, coverage and paths, so those errors keep their
     // precedence over a symbol that only matters to the fallback.
     if let Some(symbol) = args.defines.iter().find(|s| !preprocess::is_symbol(s)) {
@@ -516,6 +524,7 @@ fn scan_impl(
         fail_on_empty: args.fail_on_empty,
         jobs,
         resolved,
+        emptied: emptied.into_keys().collect(),
     };
     result.verify_sources()?;
     Ok((result, sources))

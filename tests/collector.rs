@@ -252,6 +252,12 @@ fn invalid_commands_inputs_and_destinations_fail_before_execution() {
         assert!(collect(&options).is_err());
         assert!(!options.output.exists());
     }
+    // A command that could leave the private directory never starts.
+    let (_dir, mut options) = fixture("import pathlib; pathlib.Path('executed').write_text('bad')");
+    options.command[3] = "{results}/../escaped.cobertura.xml".into();
+    let error = collect(&options).unwrap_err();
+    assert!(error.to_string().contains("`..`"), "{error}");
+    assert!(!options.root.join("executed").exists());
     let (_dir, mut options) = fixture(REPORT);
     options.timeout = std::time::Duration::ZERO;
     assert!(collect(&options).is_err());
@@ -737,4 +743,26 @@ fn reports_dir_created_during_collection_is_not_replaced() {
         .filter(|n| n.to_string_lossy().starts_with(".dotnet-crap-reports-"))
         .collect();
     assert!(leftovers.is_empty(), "{leftovers:?}");
+}
+
+#[test]
+/// A selected directory that an ignore file excludes is collected.
+fn collect_selects_a_named_ignored_directory() {
+    let (_dir, mut options) = fixture(REPORT);
+    fs::create_dir_all(options.root.join("gen/api")).unwrap();
+    fs::write(
+        options.root.join("gen/api/D.cs"),
+        "class D { int F() => 1; }",
+    )
+    .unwrap();
+    fs::write(options.root.join(".gitignore"), "gen/\n").unwrap();
+    options.paths = vec!["C.cs".into(), "gen/api".into()];
+    options.command[2] = REPORT.replace(
+        "</classes>",
+        r#"<class filename="gen/api/D.cs"><lines><line number="1" hits="2"/></lines></class></classes>"#,
+    )
+    .into();
+    collect(&options).unwrap();
+    let native: Value = serde_json::from_slice(&fs::read(&options.output).unwrap()).unwrap();
+    assert_eq!(native["files"]["gen/api/D.cs"]["lines"]["1"], 2);
 }

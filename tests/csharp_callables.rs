@@ -532,6 +532,38 @@ fn coverage_is_owned_by_the_innermost_callable() {
 }
 
 #[test]
+/// A one-line callable with a lambda is covered by the line they share.
+fn a_one_line_callable_with_a_lambda_can_meet_required_coverage() {
+    let source = "class C {\n public int this[string k] => Score(k, s => s.Length > 3 ? 1 : 0);\n int Score(string k, System.Func<string, int> f) => f(k);\n}\n";
+    let dir = write_files(&[("C.cs", source)]);
+    let hash = hex::encode(Sha256::digest(source.as_bytes()));
+    let coverage = dir.path().join("coverage.json");
+    fs::write(
+        &coverage,
+        format!(
+            r#"{{"version":1,"files":{{"C.cs":{{"sha256":"{hash}","lines":{{"2":4,"3":4}}}}}}}}"#
+        ),
+    )
+    .unwrap();
+    let output = run(
+        dir.path(),
+        &[
+            "--coverage",
+            coverage.to_str().unwrap(),
+            "--format",
+            "json",
+            "--require-coverage",
+        ],
+    );
+    assert!(output.status.success(), "{output:?}");
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["coverage_complete"], true);
+    assert_eq!(report["functions"][0]["name"], "this[string]");
+    assert_eq!(report["functions"][0]["coverage"], 1.0);
+    assert_eq!(report["functions"][0]["crap"], 1.0);
+}
+
+#[test]
 /// Reject malformed operator syntax with exit 2 and no partial report.
 fn malformed_operator_is_an_input_error_without_report() {
     let dir = write_files(&[(

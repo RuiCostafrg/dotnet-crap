@@ -32,7 +32,8 @@ in the canonical source root. Exactly one command argument may contain
 `{results}`, and it must either equal `{results}` or start with `{results}/`
 (`{results}/coverage.cobertura.xml`); that prefix is replaced with a new private
 temporary directory. `--x={results}`, `a{results}`, a second `{results}` in the
-same argument and a second argument containing it are rejected. Arguments
+same argument, a second argument containing it and a `..` path component after
+it are rejected. Arguments
 are passed directly; there is no shell splitting or expansion. Supply the exact
 expected report count (projects times target frameworks) to detect missing/extra
 report files. Cobertura does not identify test projects
@@ -206,8 +207,9 @@ owner-only permissions on Unix (normally 0600); callers can explicitly grant
 read access after successful collection if needed.
 
 Existing syntax ownership is retained: nested callables own their line ranges,
-and outer callables exclude nested ranges. Same-line nested callables remain
-ambiguous because Cobertura has no usable column ownership. This adapter does
+and outer callables exclude nested ranges, unless that leaves them without any
+point ([details](CSHARP_CALLABLES.md#ownership-and-nested-callables)). Same-line
+nested callables remain ambiguous because Cobertura has no usable column ownership. This adapter does
 not infer sequence points, branches, statement completeness, signatures, or
 compiler-generated callable identities. `--require-coverage` still means some
 supplied evidence for every callable. A callable without any supplied points

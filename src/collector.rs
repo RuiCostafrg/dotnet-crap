@@ -28,7 +28,7 @@ pub struct CollectOptions {
     /// must either equal `{results}` or start with `{results}/`; the
     /// `{results}` prefix is replaced by the private results directory. Use it
     /// as the value of `--results-directory` (or `dotnet-coverage collect -o
-    /// {results}/coverage.cobertura.xml`) and explicitly select Cobertura
+    /// {results}/coverage.cobertura.xml`), without `..` components, and explicitly select Cobertura
     /// format. Reports are the regular files under it whose name ends with
     /// `.xml` and contains `.cobertura.`, for example `coverage.cobertura.xml`
     /// or `<guid>.cobertura.xml`.
@@ -270,7 +270,15 @@ fn validate_options(options: &CollectOptions) -> Result<()> {
         .skip(1)
         .filter(|arg| mentions_results(arg));
     match (mentions.next(), mentions.next()) {
-        (Some(arg), None) if results_suffix(arg).is_some() => Ok(()),
+        (Some(arg), None) if results_suffix(arg).is_some() => {
+            if results_suffix(arg).is_some_and(climbs) {
+                fail!(
+                    InvalidInput,
+                    "the {{results}} argument cannot contain a `..` path component"
+                );
+            }
+            Ok(())
+        }
         _ => fail!(
             InvalidInput,
             "test command requires exactly one standalone {{results}} argument"
@@ -292,6 +300,14 @@ fn mentions_results(arg: &OsStr) -> bool {
 fn results_suffix(arg: &OsStr) -> Option<&str> {
     let rest = arg.to_str()?.strip_prefix(RESULTS_TOKEN)?;
     (rest.is_empty() || (rest.starts_with('/') && !rest.contains(RESULTS_TOKEN))).then_some(rest)
+}
+
+/// Whether a path after the placeholder has a `..` component, which could name
+/// a place outside the private results directory.
+fn climbs(suffix: &str) -> bool {
+    suffix
+        .split(std::path::is_separator)
+        .any(|component| component == "..")
 }
 
 /// Substitute the placeholder argument in the trusted command, which
@@ -532,6 +548,33 @@ mod deadline_tests {
                 "test command requires exactly one standalone {results} argument",
                 "{command:?}"
             );
+        }
+    }
+
+    #[test]
+    /// A `..` component is rejected; dots inside a name are not.
+    fn validate_options_rejects_parent_components_after_the_placeholder() {
+        let check = |argument: &str| {
+            let mut options = options();
+            options.command = vec!["dotnet".into(), argument.into()];
+            validate_options(&options).map_err(|e| (e.kind(), e.to_string()))
+        };
+        let mut climbing = vec!["{results}/..", "{results}/../x.xml", "{results}/a/../../b"];
+        if cfg!(windows) {
+            climbing.extend(["{results}/a\\..\\..\\b", "{results}/..\\b"]);
+        }
+        for argument in climbing {
+            let (kind, message) = check(argument).unwrap_err();
+            assert_eq!(kind, ErrorKind::InvalidInput);
+            assert!(message.contains("`..`"), "{argument}: {message}");
+        }
+        for argument in [
+            "{results}/a..b",
+            "{results}/..x",
+            "{results}/.",
+            "{results}/x../...",
+        ] {
+            assert_eq!(check(argument), Ok(()), "{argument}");
         }
     }
 

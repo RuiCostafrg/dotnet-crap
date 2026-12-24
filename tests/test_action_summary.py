@@ -83,6 +83,12 @@ class Render(unittest.TestCase):
         text, _ = summary.render(report([function(1.0)]), 0, False)
         self.assertNotIn('do not fail this step', text)
 
+    def test_scores_accepted_into_a_baseline_are_not_violations(self):
+        text, violations = summary.render(report([function(9.0)]), 0, False, True)
+        self.assertEqual(violations, 0)
+        self.assertIn('(1 of 1)', text)
+        self.assertNotIn('do not fail this step', text)
+
     def test_missing_coverage_reads_none(self):
         text, _ = summary.render(report([function(9.0, coverage=None)]), 0, True)
         self.assertIn('| none |', text)
@@ -104,13 +110,13 @@ class Escape(unittest.TestCase):
 
 
 class Main(unittest.TestCase):
-    def run_script(self, data, gated='false', status='0'):
+    def run_script(self, data, gated='false', status='0', accepted='false'):
         with tempfile.TemporaryDirectory() as temporary:
             path = Path(temporary)
             (path / 'r.json').write_text(json.dumps(data) if isinstance(data, dict) else data,
                                          encoding='utf-8')
             done = subprocess.run(
-                [sys.executable, '-I', str(SCRIPT), str(path / 'r.json'), status, gated,
+                [sys.executable, '-I', str(SCRIPT), str(path / 'r.json'), status, gated, accepted,
                  str(path / 'summary.md'), str(path / 'output')],
                 capture_output=True, text=True, check=False)
             read = lambda name: (path / name).read_text(encoding='utf-8') if (path / name).exists() else ''
@@ -124,6 +130,11 @@ class Main(unittest.TestCase):
         self.assertEqual(done.stdout.count('::warning'), 1)
         self.assertIn('| N\\.C\\.Évil\\|\\`x\\`\\(\\) |', text)
 
+    def test_a_scan_that_writes_a_baseline_reports_no_violations(self):
+        done, _, output = self.run_script(report([function(9.0)]), accepted='true')
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual((done.stdout, output), ('', 'violations=0\n'))
+
     def test_gated_scan_prints_no_warning(self):
         done, _, output = self.run_script(report([function(9.0)]), gated='true', status='1')
         self.assertEqual(done.returncode, 0, done.stderr)
@@ -135,7 +146,7 @@ class Main(unittest.TestCase):
             path = Path(temporary)
             (path / 'r.json').write_text(json.dumps(report([function(9.0)])), encoding='utf-8')
             done = subprocess.run(
-                [sys.executable, '-I', str(SCRIPT), str(path / 'r.json'), '0', 'true',
+                [sys.executable, '-I', str(SCRIPT), str(path / 'r.json'), '0', 'true', 'false',
                  str(path / 'missing' / 'summary.md'), str(path / 'output')],
                 capture_output=True, text=True, check=False)
             self.assertEqual(done.returncode, 4)

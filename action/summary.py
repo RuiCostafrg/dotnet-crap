@@ -9,8 +9,10 @@ File paths and callable names come from the scanned code, which a pull request
 controls, so every value placed in the summary is escaped for Markdown and
 HTML. Only counts reach the workflow command.
 
-Usage: python3 -I summary.py REPORT EXIT_CODE GATED SUMMARY_FILE OUTPUT_FILE
-GATED is `true` when the arguments contained --fail-on-score.
+Usage: python3 -I summary.py REPORT EXIT_CODE GATED ACCEPTED SUMMARY_FILE OUTPUT_FILE
+GATED is `true` when the arguments contained --fail-on-score. ACCEPTED is `true`
+when they contained --write-baseline: that scan accepts every score, so none
+would fail the gate.
 """
 import json
 import sys
@@ -46,7 +48,7 @@ def number(value):
     return f'{value:.2f}'
 
 
-def render(report, status, gated):
+def render(report, status, gated, accepted=False):
     threshold = report['threshold']
     functions = report['functions']
     failing = sorted((f for f in functions if f['crap'] > threshold),
@@ -54,7 +56,8 @@ def render(report, status, gated):
     # With a baseline, --fail-on-score fails only on new or worse callables;
     # unchanged and improved ones are accepted debt.
     has_baseline = isinstance(report.get('baseline'), dict)
-    gating = [f for f in failing if not has_baseline or f.get('baseline') in ('new', 'worse')]
+    gating = [] if accepted else [
+        f for f in failing if not has_baseline or f.get('baseline') in ('new', 'worse')]
     if status == 0:
         verdict = 'passed'
     elif status == 1:
@@ -91,10 +94,10 @@ def render(report, status, gated):
 
 
 def main(argv):
-    report_path, status, gated, summary_file, output_file = argv[1:6]
+    report_path, status, gated, accepted, summary_file, output_file = argv[1:7]
     with open(report_path, encoding='utf-8') as handle:
         report = json.load(handle)
-    text, violations = render(report, int(status), gated == 'true')
+    text, violations = render(report, int(status), gated == 'true', accepted == 'true')
     # The output is written first, so a failed summary append cannot drop it.
     if output_file:
         with open(output_file, 'a', encoding='utf-8') as handle:

@@ -778,6 +778,84 @@ fn no_ignore_and_gitignore_are_honored() {
 }
 
 #[test]
+fn a_named_ignored_folder_is_scanned() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = "class C { int F() => 1; }";
+    for file in ["src/a.cs", "src/gen/b.cs", "src/gen/api/c.cs"] {
+        let path = dir.path().join(file);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, source).unwrap();
+    }
+    fs::write(dir.path().join(".gitignore"), "gen/\n").unwrap();
+    let scored = |paths: &[&str]| {
+        let output = run(dir.path(), &[paths, &["--format", "json"]].concat());
+        assert!(output.status.success(), "{output:?}");
+        scored_files(&output)
+    };
+    assert_eq!(scored(&[]), ["src/a.cs"]);
+    assert_eq!(scored(&["src/gen/api"]), ["src/gen/api/c.cs"]);
+    assert_eq!(
+        scored(&["src", "src/gen", "src/gen/api"]),
+        ["src/a.cs", "src/gen/api/c.cs", "src/gen/b.cs"]
+    );
+}
+
+#[test]
+fn a_named_folder_emptied_by_ignore_rules_is_noted_on_stderr() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = "class C { int F() => 1; }";
+    for file in [
+        "gen/a.cs",
+        "gen/api/b.cs",
+        "gen/bin/c.cs",
+        "gen/d.g.cs",
+        "built/bin/c.cs",
+        "built/d.g.cs",
+        "built/notes.txt",
+        "part/kept.cs",
+        "part/lost.cs",
+    ] {
+        let path = dir.path().join(file);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, source).unwrap();
+    }
+    fs::write(dir.path().join(".gitignore"), "gen/*\nbuilt/*\nlost.cs\n").unwrap();
+    let stderr = |args: &[&str]| {
+        let output = run(dir.path(), args);
+        assert!(output.status.success(), "{args:?}: {output:?}");
+        String::from_utf8(output.stderr).unwrap()
+    };
+    let note = stderr(&["gen"]);
+    assert_eq!(note.lines().count(), 1, "{note}");
+    assert!(
+        note.contains("gen") && note.contains("--no-ignore"),
+        "{note}"
+    );
+    // One note for each such folder, also beside a folder with files.
+    let both = stderr(&["gen", "part", "gen", "."]);
+    assert_eq!(both, note);
+    for silent in [
+        &[][..],
+        &["gen", "--no-ignore"],
+        &["gen/api"],
+        &["gen/a.cs"],
+        &["built"],
+        &["gen/bin"],
+        &["part"],
+        &["gen", "--exclude", "gen/**"],
+        &["gen", "--include", "part/**"],
+    ] {
+        assert_eq!(stderr(silent), "", "{silent:?}");
+    }
+    // Only stderr differs from a folder that is empty for another reason.
+    let noted = run(dir.path(), &["gen", "--format", "json"]);
+    let empty = run(dir.path(), &["built", "--format", "json"]);
+    assert_eq!(noted.stdout, empty.stdout);
+    let gated = run(dir.path(), &["gen", "--fail-on-empty"]);
+    assert_eq!(gated.status.code(), Some(1));
+}
+
+#[test]
 fn no_config_ignores_an_invalid_discovered_file() {
     let dir = config_dir("{ not json");
     assert_eq!(run(dir.path(), &[]).status.code(), Some(2));
@@ -787,6 +865,48 @@ fn no_config_ignores_an_invalid_discovered_file() {
             .code(),
         Some(1)
     );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_discovered_config_that_is_a_dangling_link_exits_two() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("a.cs"), "class C { int F() => 1; }").unwrap();
+    std::os::unix::fs::symlink("nowhere.json", dir.path().join("dotnet-crap.json")).unwrap();
+    let output = run(dir.path(), &[]);
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    assert!(String::from_utf8_lossy(&output.stderr).contains("dotnet-crap.json"));
+    assert!(run(dir.path(), &["--no-config"]).status.success());
+}
+
+#[test]
+fn config_defines_accept_lists_for_scan_and_collect() {
+    // Only `B` selects the branch that parses, and it is second in the list.
+    let source =
+        "class C {\n#if B\n int F(int x) {\n#else\n int F( {\n#endif\n  return x;\n }\n}\n";
+    let dir = config_dir(r#"{"version":1,"defines":["A ; B"]}"#);
+    fs::write(dir.path().join("a.cs"), source).unwrap();
+    let scanned = run(dir.path(), &[]);
+    assert!(scanned.status.success(), "{scanned:?}");
+    let evidence = dir.path().join("evidence.json");
+    let script = "import pathlib,sys; pathlib.Path(sys.argv[1], 'coverage.cobertura.xml').write_text('<coverage><sources/><packages><package><classes><class filename=\"a.cs\"><lines><line number=\"7\" hits=\"1\"/></lines></class></classes></package></packages></coverage>')";
+    let collected = Command::new(env!("CARGO_BIN_EXE_dotnet-crap"))
+        .args(["collect", "--root"])
+        .arg(dir.path())
+        .arg("--output")
+        .arg(&evidence)
+        .args(["--", "python3", "-c", script, "{results}"])
+        .output()
+        .unwrap();
+    assert!(collected.status.success(), "{collected:?}");
+    assert!(evidence.exists());
+    // An empty entry stays an error, as on the command line.
+    fs::write(
+        dir.path().join("dotnet-crap.json"),
+        r#"{"version":1,"defines":["B;"]}"#,
+    )
+    .unwrap();
+    assert_eq!(run(dir.path(), &[]).status.code(), Some(2));
 }
 
 #[test]
@@ -1281,6 +1401,270 @@ fn changed_since_scores_only_files_changed_from_the_merge_base() {
     fs::write(plain.path().join("A.cs"), body("A")).unwrap();
     let out = run(plain.path(), &["--changed-since", "main"]);
     assert_eq!(out.status.code(), Some(2), "{out:?}");
+}
+
+#[cfg(unix)]
+#[test]
+fn named_paths_that_are_not_regular_files_are_skipped() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("a.cs"), "class C { int F() => 1; }").unwrap();
+    mkfifo(&dir.path().join("x.cs"));
+    // Reading the FIFO would block, so a regression fails here instead of hanging.
+    let output = run_within_deadline(dir.path(), &["x.cs", "a.cs", "--format", "json"]);
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(scored_files(&output), ["a.cs"]);
+}
+
+/// Every destination that publication refuses, and can be known before the scan.
+#[test]
+fn refused_destinations_fail_before_any_output_is_written() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let source = "class C { int F() => 1; }";
+    fs::write(root.join("a.cs"), source).unwrap();
+    fs::create_dir(root.join("folder")).unwrap();
+    let path = |name: &str| root.join(name).to_str().unwrap().to_owned();
+    let hash = hex::encode(Sha256::digest(source.as_bytes()));
+    let coverage =
+        format!(r#"{{"version":1,"files":{{"a.cs":{{"sha256":"{hash}","lines":{{"1":1}}}}}}}}"#);
+    fs::write(root.join("cov.json"), &coverage).unwrap();
+    let written = run(root, &["--write-baseline", &path("base.json")]);
+    assert!(written.status.success(), "{written:?}");
+    let baseline = fs::read(root.join("base.json")).unwrap();
+    let (cov, out) = (path("cov.json"), path("out.json"));
+    let refuse = |extra: &[&str], message: &str| {
+        let args = [&["--coverage", &cov, "--output", &out][..], extra].concat();
+        let output = run(root, &args);
+        assert_eq!(output.status.code(), Some(2), "{extra:?}: {output:?}");
+        let error = String::from_utf8_lossy(&output.stderr).into_owned();
+        assert!(error.contains(message), "{extra:?}: {error}");
+        assert!(!root.join("out.json").exists(), "{extra:?}");
+        assert!(output.stdout.is_empty(), "{extra:?}");
+    };
+    let report = |name: &str| format!("json={}", path(name));
+    refuse(
+        &["--report", &report("cov.json")],
+        "--report aliases an input",
+    );
+    refuse(
+        &[
+            "--baseline",
+            &path("base.json"),
+            "--report",
+            &report("base.json"),
+        ],
+        "--report aliases an input",
+    );
+    refuse(&["--report", &report("folder")], "cannot be a directory");
+    refuse(&["--write-baseline", &path("base.json")], "already exists");
+    refuse(
+        &[
+            "--write-baseline",
+            &path("cov.json"),
+            "--overwrite-baseline",
+        ],
+        "--write-baseline aliases an input",
+    );
+    // A configured baseline is an input as well.
+    fs::write(
+        root.join("dotnet-crap.json"),
+        r#"{"version":1,"baseline":"base.json"}"#,
+    )
+    .unwrap();
+    refuse(&["--report", &report("base.json")], "aliases an input");
+    // A hard link to a source, also one that is not selected.
+    fs::create_dir(root.join("obj")).unwrap();
+    fs::write(root.join("obj/b.cs"), source).unwrap();
+    fs::hard_link(root.join("obj/b.cs"), root.join("link.json")).unwrap();
+    // PRoot may emulate a hard link with a symbolic one, refused as such.
+    let linked = fs::symlink_metadata(root.join("link.json")).unwrap();
+    let message = if linked.file_type().is_symlink() {
+        "cannot be a symbolic link"
+    } else {
+        "aliases C# source"
+    };
+    refuse(&["--report", &report("link.json")], message);
+    // With standard output instead of --output, nothing is printed either.
+    let output = run(root, &["--report", &report("missing/r.json")]);
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    assert!(output.stdout.is_empty(), "{output:?}");
+    assert_eq!(fs::read_to_string(root.join("cov.json")).unwrap(), coverage);
+    assert_eq!(fs::read(root.join("base.json")).unwrap(), baseline);
+    // Replacing an ordinary existing report still works.
+    fs::write(root.join("old.json"), "old").unwrap();
+    let output = run(root, &["--output", &out, "--report", &report("old.json")]);
+    assert!(output.status.success(), "{output:?}");
+    assert_ne!(fs::read(root.join("old.json")).unwrap(), b"old");
+}
+
+/// Run a scan that must not block, and fail instead of hanging if it does.
+#[cfg(unix)]
+fn run_within_deadline(root: &std::path::Path, args: &[&str]) -> std::process::Output {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_dotnet-crap"))
+        .arg("--root")
+        .arg(root)
+        .args(args)
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    while child.try_wait().unwrap().is_none() {
+        if std::time::Instant::now() >= deadline {
+            child.kill().unwrap();
+            child.wait().unwrap();
+            panic!("the scan did not finish: {args:?}");
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    child.wait_with_output().unwrap()
+}
+
+#[cfg(unix)]
+fn mkfifo(path: &std::path::Path) {
+    assert!(Command::new("mkfifo").arg(path).status().unwrap().success());
+}
+
+#[test]
+fn the_note_on_ignored_folders_considers_changed_files_only() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::create_dir(root.join("gen")).unwrap();
+    fs::write(root.join("gen/a.cs"), "class C { int F() => 1; }").unwrap();
+    git(root, &["init", "-q"]);
+    git(root, &["add", "."]);
+    git(root, &["commit", "-q", "-m", "base"]);
+    fs::write(root.join(".gitignore"), "gen/*\n").unwrap();
+    let args = ["gen", "--changed-since", "HEAD"];
+    let unchanged = run(root, &args);
+    assert!(unchanged.status.success(), "{unchanged:?}");
+    assert!(unchanged.stderr.is_empty(), "{unchanged:?}");
+    fs::write(root.join("gen/a.cs"), "class C { int F() => 2; }").unwrap();
+    let changed = run(root, &args);
+    assert!(
+        String::from_utf8_lossy(&changed.stderr).contains("--no-ignore"),
+        "{changed:?}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn an_ignore_file_that_is_a_pipe_does_not_block_a_named_ignored_folder() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::create_dir(dir.path().join("gen")).unwrap();
+    fs::write(dir.path().join("gen/a.cs"), "class C { int F() => 1; }").unwrap();
+    fs::write(dir.path().join(".gitignore"), "gen/\n").unwrap();
+    mkfifo(&dir.path().join("gen/.gitignore"));
+    let output = run_within_deadline(dir.path(), &["gen", "--format", "json"]);
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(scored_files(&output), ["gen/a.cs"]);
+}
+
+#[cfg(unix)]
+#[test]
+fn destinations_that_are_not_regular_files_are_refused_without_opening_them() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("a.cs"), "class C { int F() => 1; }").unwrap();
+    let path = |name: &str| dir.path().join(name).to_str().unwrap().to_owned();
+    mkfifo(&dir.path().join("one"));
+    mkfifo(&dir.path().join("two"));
+    for args in [
+        &["--output", &path("one")][..],
+        &[
+            "--output",
+            &path("one"),
+            "--report",
+            &format!("json={}", path("two")),
+        ],
+    ] {
+        let output = run_within_deadline(dir.path(), args);
+        assert_eq!(output.status.code(), Some(2), "{output:?}");
+        assert!(String::from_utf8_lossy(&output.stderr).contains("regular file"));
+    }
+}
+
+/// The checks before the scan must not consume a coverage input that can be
+/// read only once.
+#[cfg(unix)]
+#[test]
+fn coverage_from_a_pipe_is_read_only_by_the_scan() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = "class C { int F() => 1; }";
+    fs::write(dir.path().join("a.cs"), source).unwrap();
+    let hash = hex::encode(Sha256::digest(source.as_bytes()));
+    let pipe = dir.path().join("coverage.fifo");
+    mkfifo(&pipe);
+    let out = dir.path().join("out.txt");
+    fs::write(&out, "old").unwrap();
+    let mut writer = Command::new("sh")
+        .args(["-c", r#"printf '%s' "$1" > "$2""#, "writer"])
+        .arg(format!(
+            r#"{{"version":1,"files":{{"a.cs":{{"sha256":"{hash}","lines":{{"1":1}}}}}}}}"#
+        ))
+        .arg(&pipe)
+        .spawn()
+        .unwrap();
+    let args = [
+        "--coverage",
+        pipe.to_str().unwrap(),
+        "--output",
+        out.to_str().unwrap(),
+    ];
+    let output = std::panic::catch_unwind(|| run_within_deadline(dir.path(), &args));
+    let _ = writer.kill();
+    writer.wait().unwrap();
+    let output = output.unwrap();
+    assert!(output.status.success(), "{output:?}");
+    assert!(fs::read_to_string(out).unwrap().contains("coverage=100.0%"));
+}
+
+/// Input errors keep their own messages when a destination already exists.
+#[test]
+fn unreadable_inputs_are_reported_as_such_with_an_existing_output() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("a.cs"), "class C { int F() => 1; }").unwrap();
+    let out = dir.path().join("out.json");
+    fs::write(&out, "old").unwrap();
+    let out = out.to_str().unwrap();
+    let error = |root: &std::path::Path, args: &[&str]| {
+        let output = run(root, &[&["--output", out], args].concat());
+        assert_eq!(output.status.code(), Some(2), "{output:?}");
+        String::from_utf8_lossy(&output.stderr).into_owned()
+    };
+    let missing = error(dir.path(), &["--coverage", "/no/such/coverage.json"]);
+    assert!(missing.contains("reading coverage"), "{missing}");
+    let root = error(&dir.path().join("nowhere"), &[]);
+    assert!(root.contains("invalid root"), "{root}");
+}
+
+#[test]
+fn outputs_that_differ_only_in_letter_case_are_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("a.cs"), "class C { int F() => 1; }").unwrap();
+    let path = |name: &str| dir.path().join(name).to_str().unwrap().to_owned();
+    let (lower, upper) = (path("crap.json"), path("CRAP.json"));
+    let report = |path: &str| format!("json={path}");
+    let refused = |args: &[&str]| {
+        let output = run(dir.path(), args);
+        assert_eq!(output.status.code(), Some(2), "{args:?}: {output:?}");
+        let message = String::from_utf8_lossy(&output.stderr).into_owned();
+        assert!(message.contains("name the same file"), "{message}");
+    };
+    refused(&["--output", &lower, "--report", &report(&upper)]);
+    refused(&["--report", &report(&lower), "--report", &report(&upper)]);
+    refused(&["--output", &lower, "--write-baseline", &upper]);
+    refused(&["--write-baseline", &lower, "--report", &report(&upper)]);
+    assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+    // One output may use any capitals, also beside another name.
+    let other = path("other.json");
+    let output = run(
+        dir.path(),
+        &["--output", &upper, "--report", &report(&other)],
+    );
+    assert!(output.status.success(), "{output:?}");
+    assert!(fs::read_dir(dir.path())
+        .unwrap()
+        .any(|entry| entry.unwrap().file_name() == "CRAP.json"));
 }
 
 #[cfg(unix)]

@@ -36,11 +36,11 @@
 | `skip_unparsed` | boolean | As `--skip-unparsed`. |
 | `partial_unparsed` | boolean | As `--partial-unparsed`. |
 | `skip_coverage_excluded` | boolean | As `--skip-coverage-excluded`. 2.5.0 or later. See [below](#excluding-callables-by-attribute). |
-| `defines` | string list | As `--define`. |
+| `defines` | string list | As `--define`: an entry may be a comma- or semicolon-separated list. |
 | `baseline` | string | Baseline file to compare with, relative to the config file's directory. See [BASELINES.md](BASELINES.md). |
 
-Unknown fields are rejected. A missing, unreadable or invalid file exits with
-code 2 and names the file in the error. `collect` reads the same file and uses
+Unknown fields are rejected. An unreadable or invalid file, or a missing
+`--config` file, exits with code 2 and names the file in the error. `collect` reads the same file and uses
 `include`, `exclude`, `respect_ignore_files`, `skip_unparsed` and `defines`.
 `--write-baseline` ignores a configured `baseline`, so the file can be refreshed
 with `--overwrite-baseline`.
@@ -48,7 +48,8 @@ with `--overwrite-baseline`.
 ## Discovery
 
 - `--config PATH` loads that file; a missing file is an error.
-- Otherwise `<root>/dotnet-crap.json` is loaded when it exists.
+- Otherwise `<root>/dotnet-crap.json` is loaded when it exists. A link to a
+  missing file counts as unreadable, not as absent.
 - `--no-config` loads nothing. It conflicts with `--config`.
 
 ## Precedence
@@ -77,10 +78,22 @@ the command line **replaces** the config list; it is not merged.
   are never applied. A git repository is not required.
 - When a subdirectory is selected (for example `src`), the root's ignore files
   still apply.
-- A file named explicitly on the command line is selected even if an ignore
-  file excludes it. Directories are walked with the rules.
-- `bin`, `obj` and `.git` directories, symlinks, non-`.cs` files and
-  `.g.cs` / `.generated.cs` / `.designer.cs` files are always skipped.
+- A file or directory named explicitly on the command line is selected even if
+  an ignore file excludes it or a directory above it. Inside such a directory, the
+  rules that exclude it are lifted, even where they also match something inside,
+  as `*` does. Every other rule still applies, such as
+  `*.tmp.cs` or a nested `.gitignore`. A pattern for the contents only, such as
+  `generated/*`, does not exclude `generated` itself, so it still applies when
+  `generated` is named. Versions up to 2.6.1 selected nothing from an ignored
+  directory.
+- When a named directory selects nothing because ignore files exclude every
+  eligible C# file in it, the scan says so on standard error. The report and the
+  exit code do not change.
+- Ignored directories reached only by walking, as from `.`, are still skipped.
+- `bin`, `obj` and `.git` directories, non-`.cs` files and
+  `.g.cs` / `.generated.cs` / `.designer.cs` files are always skipped. So are
+  symlinks found while walking. A symlink named on the command line is followed,
+  and its target must be inside the root.
 - `--no-ignore` (or `"respect_ignore_files": false`) disables ignore files.
 
 ## Include and exclude globs

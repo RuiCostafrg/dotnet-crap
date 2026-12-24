@@ -404,6 +404,16 @@ run_scan DOTNET_CRAP_ACTION_VERSION=2.1.0 DOTNET_CRAP_ACTION_ARGS=$'--\n--fail-o
   FAKE_JSON_FILE="$work/violations.json" || fail "scan with a path after -- failed"
 grep -qF '::warning title=dotnet-crap::1 callable(s)' "$work/scan.out" \
   || fail "a path named --fail-on-score after -- must not count as the flag"
+for write in $'--write-baseline\nb.json' '--write-baseline=b.json'; do
+  run_scan DOTNET_CRAP_ACTION_VERSION=2.1.0 DOTNET_CRAP_ACTION_ARGS="$write" \
+    FAKE_JSON_FILE="$work/violations.json" || fail "baseline-writing scan failed"
+  grep -qx 'violations=0' "$work/github_output" || fail "accepted scores must not count as violations ($write)"
+  grep -qF '::warning' "$work/scan.out" && fail "accepted scores must not warn ($write)"
+done
+run_scan DOTNET_CRAP_ACTION_VERSION=2.1.0 DOTNET_CRAP_ACTION_ARGS=$'--\n--write-baseline' \
+  FAKE_JSON_FILE="$work/violations.json" || fail "scan with a path after -- failed"
+grep -qx 'violations=1' "$work/github_output" \
+  || fail "a path named --write-baseline after -- must not count as the option"
 if run_scan DOTNET_CRAP_ACTION_SUMMARY=maybe; then fail "invalid summary input was accepted"; fi
 [[ "$(cat "$work/github_output")" == "exit-code=2" ]] || fail "invalid summary input must publish exit-code=2"
 grep -qF 'summary must be true or false' "$work/scan.out" || fail "invalid summary input message"

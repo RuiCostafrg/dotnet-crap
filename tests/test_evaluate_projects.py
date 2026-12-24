@@ -5,6 +5,7 @@ import json
 import os
 import re
 import shlex
+import subprocess
 import tempfile
 import time
 import unittest
@@ -418,6 +419,40 @@ class FailureSummaryTests(unittest.TestCase):
             on_disk = json.loads((out / "Broken.summary.json").read_text())
             self.assertEqual(on_disk["status"], "error")
             self.assertTrue((out / "Broken.report.json").is_file())
+
+    def test_relative_paths_do_not_depend_on_the_child_directory(self):
+        def git(*argv):
+            return subprocess.run(["git", *argv], check=True, capture_output=True, text=True).stdout.strip()
+
+        previous = Path.cwd()
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / "source"
+            git("init", "-q", str(source))
+            (source / "A.cs").write_text("class A { }\n")
+            git("-C", str(source), "add", "A.cs")
+            git("-C", str(source), "-c", "user.name=t", "-c", "user.email=t@example.invalid",
+                "commit", "-q", "-m", "one")
+            project = dict(self.project, repository=str(source),
+                           commit=git("-C", str(source), "rev-parse", "HEAD"))
+            # Stands in for dotnet-crap: writes what each step is asked to write.
+            binary = Path(tmp) / "fake"
+            binary.write_text(
+                "#!/usr/bin/env python3\n"
+                "import sys\n"
+                "text = '{\"version\": 1, \"threshold\": 10, \"files_scanned\": 1, '"
+                "'\"coverage_complete\": true, \"failed\": false, \"functions\": []}'\n"
+                "open(sys.argv[sys.argv.index('--output') + 1], 'w').write(text)\n"
+            )
+            binary.chmod(0o755)
+            try:
+                os.chdir(tmp)
+                summary = evaluate.run_project(project, Path("fake"), Path("work"), Path("out"))
+            finally:
+                os.chdir(previous)
+            self.assertEqual((summary["status"], summary["error"]), ("ok", None))
+            self.assertTrue((Path(tmp) / "work/Broken/repo/A.cs").is_file())
+            self.assertFalse((Path(tmp) / "work/Broken/repo/work").exists())
+            self.assertTrue((Path(tmp) / "out/Broken.report.json").is_file())
 
     def test_main_reports_failure_without_traceback(self):
         stderr = io.StringIO()
