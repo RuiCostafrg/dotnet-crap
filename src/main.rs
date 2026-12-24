@@ -375,6 +375,12 @@ fn run(args: Args) -> Result<bool> {
         baseline_moves: args.baseline_moves,
         changed_since: args.changed_since,
     })?;
+    for folder in result.directories_emptied_by_ignore_files() {
+        eprintln!(
+            "note: ignore files exclude every C# file in {}; use --no-ignore to scan them",
+            terminal_safe(&folder.display().to_string())
+        );
+    }
     if args.write_baseline.is_some() {
         result.accept_scores();
     }

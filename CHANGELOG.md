@@ -10,7 +10,8 @@
 - A folder named on the command line is scanned even when an ignore file excludes
   it or a folder above it, as a named file already was. It selected nothing
   before, so such commands now score **more files**. Rules that match something
-  below the folder still apply. See [ignore files](docs/CONFIG.md#ignore-files).
+  below the folder still apply, and a note on standard error says when they leave
+  a named folder empty. See [ignore files](docs/CONFIG.md#ignore-files).
 - Two outputs of one scan can no longer have names that differ only in letter
   case, such as `crap.json` and `CRAP.json` in one folder. On macOS and Windows
   one report replaced the other. The check is the same on every system.

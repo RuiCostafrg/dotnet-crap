@@ -801,6 +801,61 @@ fn a_named_ignored_folder_is_scanned() {
 }
 
 #[test]
+fn a_named_folder_emptied_by_ignore_rules_is_noted_on_stderr() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = "class C { int F() => 1; }";
+    for file in [
+        "gen/a.cs",
+        "gen/api/b.cs",
+        "gen/bin/c.cs",
+        "gen/d.g.cs",
+        "built/bin/c.cs",
+        "built/d.g.cs",
+        "built/notes.txt",
+        "part/kept.cs",
+        "part/lost.cs",
+    ] {
+        let path = dir.path().join(file);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, source).unwrap();
+    }
+    fs::write(dir.path().join(".gitignore"), "gen/*\nbuilt/*\nlost.cs\n").unwrap();
+    let stderr = |args: &[&str]| {
+        let output = run(dir.path(), args);
+        assert!(output.status.success(), "{args:?}: {output:?}");
+        String::from_utf8(output.stderr).unwrap()
+    };
+    let note = stderr(&["gen"]);
+    assert_eq!(note.lines().count(), 1, "{note}");
+    assert!(
+        note.contains("gen") && note.contains("--no-ignore"),
+        "{note}"
+    );
+    // One note for each such folder, also beside a folder with files.
+    let both = stderr(&["gen", "part", "gen", "."]);
+    assert_eq!(both, note);
+    for silent in [
+        &[][..],
+        &["gen", "--no-ignore"],
+        &["gen/api"],
+        &["gen/a.cs"],
+        &["built"],
+        &["gen/bin"],
+        &["part"],
+        &["gen", "--exclude", "gen/**"],
+        &["gen", "--include", "part/**"],
+    ] {
+        assert_eq!(stderr(silent), "", "{silent:?}");
+    }
+    // Only stderr differs from a folder that is empty for another reason.
+    let noted = run(dir.path(), &["gen", "--format", "json"]);
+    let empty = run(dir.path(), &["built", "--format", "json"]);
+    assert_eq!(noted.stdout, empty.stdout);
+    let gated = run(dir.path(), &["gen", "--fail-on-empty"]);
+    assert_eq!(gated.status.code(), Some(1));
+}
+
+#[test]
 fn no_config_ignores_an_invalid_discovered_file() {
     let dir = config_dir("{ not json");
     assert_eq!(run(dir.path(), &[]).status.code(), Some(2));

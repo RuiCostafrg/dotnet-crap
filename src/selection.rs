@@ -183,35 +183,55 @@ fn walk_ignored(
     Ok(())
 }
 
+/// Every entry below `dir` that is not always skipped, whatever ignore files say.
+fn walk_all(
+    dir: &Path,
+) -> impl Iterator<Item = std::result::Result<walkdir::DirEntry, walkdir::Error>> {
+    walk(dir).into_iter().filter_entry(|e| {
+        e.depth() == 0
+            || !(e.file_type().is_symlink()
+                || e.file_type().is_dir() && is_excluded_dir_name(&e.file_name().to_string_lossy()))
+    })
+}
+
+/// The files a scan reads, and what the caller may want to be told about them.
+#[derive(Debug)]
+pub(crate) struct Selection {
+    pub(crate) files: BTreeSet<PathBuf>,
+    /// Directories given as inputs, as written, that select no file only
+    /// because ignore files exclude every eligible one.
+    pub(crate) emptied: BTreeSet<PathBuf>,
+}
+
 /// Resolve inputs against the canonical root and collect eligible `.cs` files.
 /// An empty input list selects the root; escaping the root is an error.
-pub(crate) fn select(
-    root: &Path,
-    paths: &[PathBuf],
-    filters: &Filters<'_>,
-) -> Result<BTreeSet<PathBuf>> {
+pub(crate) fn select(root: &Path, paths: &[PathBuf], filters: &Filters<'_>) -> Result<Selection> {
     let patterns = Patterns {
         include: compile(root, "include", filters.include)?,
         exclude: compile(root, "exclude", filters.exclude)?,
     };
-    let mut files = BTreeSet::new();
-    let mut keep = |path: &Path| -> Result<()> {
-        let relative = path.strip_prefix(root).kind(ErrorKind::InvalidInput)?;
-        if is_source_name(path) && patterns.allows(relative) {
-            files.insert(path.to_path_buf());
-        }
-        Ok(())
+    let eligible = |path: &Path| {
+        is_source_name(path)
+            && path
+                .strip_prefix(root)
+                .is_ok_and(|relative| patterns.allows(relative))
     };
+    let mut files = BTreeSet::new();
+    let mut emptied = BTreeSet::new();
     for path in if paths.is_empty() {
         vec![PathBuf::from(".")]
     } else {
         paths.to_vec()
     } {
-        let candidate = if path.is_absolute() {
-            path
-        } else {
-            root.join(path)
+        let mut found = false;
+        let mut keep = |path: &Path| -> Result<()> {
+            if eligible(path) {
+                found = true;
+                files.insert(path.to_path_buf());
+            }
+            Ok(())
         };
+        let candidate = root.join(&path);
         let candidate = candidate
             .canonicalize()
             .context(ErrorKind::InvalidInput, "invalid input path")?;
@@ -269,13 +289,17 @@ pub(crate) fn select(
                 // A named directory is walked even when it is ignored.
                 walk_ignored(root, &candidate, &mut keep)?;
             }
+            // Only for the note, so an entry that cannot be read is no error.
+            if !paths.is_empty()
+                && !found
+                && walk_all(&candidate)
+                    .flatten()
+                    .any(|e| e.file_type().is_file() && eligible(e.path()))
+            {
+                emptied.insert(path);
+            }
         } else {
-            for entry in walk(&candidate).into_iter().filter_entry(|e| {
-                let n = e.file_name().to_string_lossy();
-                e.depth() == 0
-                    || !(e.file_type().is_symlink()
-                        || e.file_type().is_dir() && is_excluded_dir_name(n.as_ref()))
-            }) {
+            for entry in walk_all(&candidate) {
                 let e = entry.kind(ErrorKind::Io)?;
                 if e.file_type().is_file() {
                     keep(e.path())?;
@@ -283,7 +307,7 @@ pub(crate) fn select(
             }
         }
     }
-    Ok(files)
+    Ok(Selection { files, emptied })
 }
 
 #[cfg(test)]
@@ -323,7 +347,7 @@ mod tests {
 
     fn pick(root: &Path, paths: &[&str], filters: &Filters<'_>) -> Vec<String> {
         let paths: Vec<PathBuf> = paths.iter().map(PathBuf::from).collect();
-        names(root, select(root, &paths, filters).unwrap())
+        names(root, select(root, &paths, filters).unwrap().files)
     }
 
     #[test]

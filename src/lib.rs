@@ -159,6 +159,7 @@ pub struct ScanResult {
     jobs: usize,
     /// Baseline entries that match no failing callable now; empty without a baseline.
     resolved: Vec<baseline::Entry>,
+    emptied: Vec<PathBuf>,
 }
 impl ScanResult {
     /// Return the typed report.
@@ -173,6 +174,11 @@ impl ScanResult {
     /// baseline inputs, if supplied.
     pub fn input_paths(&self) -> &[PathBuf] {
         &self.input_paths
+    }
+    /// Return the directories in `ScanOptions::paths`, as written, that selected
+    /// no source only because ignore files exclude every eligible one.
+    pub fn directories_emptied_by_ignore_files(&self) -> &[PathBuf] {
+        &self.emptied
     }
     /// Whether `require_coverage` or `fail_on_empty` fails for this scan,
     /// whatever any baseline accepts.
@@ -373,7 +379,7 @@ fn scan_impl(
     if let Some(c) = &coverage {
         evidence::validate(c)?;
     }
-    let files: Vec<PathBuf> = selection::select(
+    let selected = selection::select(
         &root,
         &args.paths,
         &selection::Filters {
@@ -381,9 +387,8 @@ fn scan_impl(
             include: &args.include,
             exclude: &args.exclude,
         },
-    )?
-    .into_iter()
-    .collect();
+    )?;
+    let files: Vec<PathBuf> = selected.files.into_iter().collect();
     let files = match &args.changed_since {
         Some(revision) => {
             let changed = changed::files(&root, revision)?;
@@ -517,6 +522,7 @@ fn scan_impl(
         fail_on_empty: args.fail_on_empty,
         jobs,
         resolved,
+        emptied: selected.emptied.into_iter().collect(),
     };
     result.verify_sources()?;
     Ok((result, sources))

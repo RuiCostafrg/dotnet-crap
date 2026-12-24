@@ -85,6 +85,9 @@ the command line **replaces** the config list; it is not merged.
   `generated/*`, does not exclude `generated` itself, so it still applies when
   `generated` is named. Versions up to 2.6.1 selected nothing from an ignored
   directory.
+- When a named directory selects nothing because ignore files exclude every
+  eligible C# file in it, the scan says so on standard error. The report and the
+  exit code do not change.
 - Ignored directories reached only by walking, as from `.`, are still skipped.
 - `bin`, `obj` and `.git` directories, symlinks, non-`.cs` files and
   `.g.cs` / `.generated.cs` / `.designer.cs` files are always skipped.
