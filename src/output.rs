@@ -16,9 +16,10 @@ pub fn write_report(result: &crate::ScanResult, rendered: &str, path: &Path) -> 
 }
 
 /// Reject every destination that publication would refuse: a C# source name, a
-/// symbolic link, a directory or another path that is not a regular file, a path without an existing parent directory, and
-/// a file that is one of `inputs` or any C# source under `root`, hard links
-/// included. Each destination comes with the label that names it in errors.
+/// symbolic link, a directory or another path that is not a regular file, a path
+/// without an existing parent directory, and a file that is one of `inputs` or
+/// any C# source under `root`, hard links included. Each destination comes with
+/// the label that names it in errors.
 /// Inputs that are not regular files are left to their readers: a pipe can be
 /// read only once.
 pub fn check_destinations(
@@ -122,9 +123,15 @@ pub fn same_destination(a: &Path, b: &Path) -> Result<bool> {
     let parent = |path: &Path| destination_parent(path).canonicalize();
     let same_parent = parent(a).kind(ErrorKind::Io)? == parent(b).kind(ErrorKind::Io)?;
     let name = |path: &Path| path.file_name().unwrap_or_default().to_owned();
-    let lower = |path: &Path| Some(name(path).to_str()?.to_lowercase());
+    // Some pairs agree in only one case: Σ and ς share an uppercase letter, the
+    // Kelvin sign and k a lowercase one. Names that are not Unicode compare as ASCII.
     let same_name = name(a).eq_ignore_ascii_case(name(b))
-        || lower(a).is_some_and(|lowered| lower(b) == Some(lowered));
+        || name(a)
+            .to_str()
+            .zip(name(b).to_str())
+            .is_some_and(|(a, b)| {
+                a.to_lowercase() == b.to_lowercase() || a.to_uppercase() == b.to_uppercase()
+            });
     Ok(same_parent && same_name)
 }
 
@@ -188,6 +195,8 @@ mod tests {
         assert!(same_destination(&a, &upper).unwrap());
         let missing = |name: &str| dir.path().join(name);
         assert!(same_destination(&missing("\u{e9}.json"), &missing("\u{c9}.JSON")).unwrap());
+        // These lowercase differently, but share an uppercase letter.
+        assert!(same_destination(&missing("\u{3a3}.json"), &missing("\u{3c2}.JSON")).unwrap());
         std::fs::write(&upper, "y").unwrap();
         std::fs::write(&b, "z").unwrap();
         assert!(same_destination(&a, &upper).unwrap());

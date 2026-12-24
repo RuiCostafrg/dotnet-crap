@@ -9,9 +9,10 @@
   score. See [ownership](docs/CSHARP_CALLABLES.md#ownership-and-nested-callables).
 - A folder named on the command line is scanned even when an ignore file excludes
   it or a folder above it, as a named file already was. It selected nothing
-  before, so such commands now score **more files**. Rules that match something
-  below the folder still apply, and a note on standard error says when they leave
-  a named folder empty. See [ignore files](docs/CONFIG.md#ignore-files).
+  before, so such commands now score **more files**. A rule that excludes the
+  folder or one above it is lifted there, even where it also matches files inside.
+  Other rules still apply, and a note on standard error says when they leave a
+  named folder empty. See [ignore files](docs/CONFIG.md#ignore-files).
 - Two outputs of one scan can no longer have names that differ only in letter
   case, such as `crap.json` and `CRAP.json` in one folder. On macOS and Windows
   one report replaced the other. The check is the same on every system.
@@ -19,9 +20,9 @@
   missing file, exits with code 2 instead of being ignored.
 - Fix: `defines` in the config accepts comma- and semicolon-separated lists, as
   `--define` does.
-- Fix: an output that would replace an input or a C# source, or that is not a
-  regular file, is refused before the scan. A bad `--report` used to fail after
-  `--output` was written.
+- Fix: an output that would replace a coverage file, the baseline or a C# source,
+  or that is not a regular file, is refused before the scan. A bad `--report`
+  used to fail after `--output` was written.
 - Fix: `--coverage` can be a named pipe when the output file already exists. The
   check for overwritten inputs used to block on it.
 - Fix: `collect` refuses a `..` after `{results}`, which let the test command

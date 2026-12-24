@@ -80,7 +80,8 @@ the command line **replaces** the config list; it is not merged.
   still apply.
 - A file or directory named explicitly on the command line is selected even if
   an ignore file excludes it or a directory above it. Inside such a directory, the
-  rules that exclude it are lifted. Every other rule still applies, such as
+  rules that exclude it are lifted, even where they also match something inside,
+  as `*` does. Every other rule still applies, such as
   `*.tmp.cs` or a nested `.gitignore`. A pattern for the contents only, such as
   `generated/*`, does not exclude `generated` itself, so it still applies when
   `generated` is named. Versions up to 2.6.1 selected nothing from an ignored
