@@ -277,13 +277,15 @@ the same function the CLI uses for `--output`. It:
 
 - refuses to write output over a `.cs` file;
 - refuses a symbolic link or a directory as output;
-- refuses output that is the same file as a selected source, the coverage input,
-  or any `.cs` file under the root;
+- refuses output that is the same file as a selected source, the coverage or
+  baseline input, the `dotnet-crap.json` in the root, or any `.cs` file under
+  the root;
 - stages the report in a temporary file in the destination directory, verifies
   sources again, and then persists it over `path`.
 
 `output::check_destinations` runs the same refusals for several paths at once, so
-they can be checked before the scan.
+they can be checked before the scan. Add a config file you loaded from another
+path to its `inputs`, because `write_report` does not know about it.
 
 Call `verify_sources` after rendering and before `write_report`, as the CLI does;
 `write_report` verifies again after staging. Exit codes remain the caller's choice.

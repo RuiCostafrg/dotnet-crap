@@ -1497,6 +1497,72 @@ fn refused_destinations_fail_before_any_output_is_written() {
     assert_ne!(fs::read(root.join("old.json")).unwrap(), b"old");
 }
 
+/// The config the run loads, and the root's `dotnet-crap.json` even when the run
+/// does not load it, are never replaced by an output.
+#[test]
+fn config_files_are_never_replaced_by_an_output() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::write(root.join("a.cs"), "class C { int F() => 1; }").unwrap();
+    let config = r#"{"version":1,"threshold":7}"#;
+    fs::write(root.join("dotnet-crap.json"), config).unwrap();
+    fs::write(root.join("other.json"), config).unwrap();
+    fs::hard_link(root.join("dotnet-crap.json"), root.join("link.json")).unwrap();
+    let path = |name: &str| root.join(name).to_str().unwrap().to_owned();
+    let other = path("other.json");
+    let refuse = |selection: &[&str], name: &str, message: &str| {
+        let target = path(name);
+        let report = format!("json={target}");
+        let first = path("first.json");
+        for (flag, output) in [
+            ("--output", &["--output", &target][..]),
+            ("--report", &["--output", &first, "--report", &report]),
+            (
+                "--write-baseline",
+                &["--output", &first, "--write-baseline", &target],
+            ),
+            (
+                "--write-baseline",
+                &[
+                    "--output",
+                    &first,
+                    "--write-baseline",
+                    &target,
+                    "--overwrite-baseline",
+                ],
+            ),
+        ] {
+            let result = run(root, &[selection, output].concat());
+            let case = format!("{selection:?} {output:?}: {result:?}");
+            assert_eq!(result.status.code(), Some(2), "{case}");
+            let error = String::from_utf8_lossy(&result.stderr);
+            assert!(error.contains(&format!("{flag} {message}")), "{case}");
+            assert!(result.stdout.is_empty(), "{case}");
+            assert!(!root.join("first.json").exists(), "{case}");
+            for file in ["dotnet-crap.json", "other.json", "link.json"] {
+                assert_eq!(fs::read_to_string(root.join(file)).unwrap(), config);
+            }
+        }
+    };
+    let root_config = "aliases the config file";
+    refuse(&[], "dotnet-crap.json", root_config);
+    refuse(&["--no-config"], "dotnet-crap.json", root_config);
+    refuse(&["--config", &other], "dotnet-crap.json", root_config);
+    refuse(&["--config", &other], "other.json", "aliases an input");
+    // PRoot may emulate a hard link with a symbolic one, refused as such.
+    let linked = fs::symlink_metadata(root.join("link.json")).unwrap();
+    let message = if linked.file_type().is_symlink() {
+        "cannot be a symbolic link"
+    } else {
+        root_config
+    };
+    refuse(&[], "link.json", message);
+    // A JSON file that is no config of this run is an ordinary output.
+    let output = run(root, &["--output", &other, "--format", "json"]);
+    assert!(output.status.success(), "{output:?}");
+    assert_ne!(fs::read_to_string(&other).unwrap(), config);
+}
+
 /// Run a scan that must not block, and fail instead of hanging if it does.
 #[cfg(unix)]
 fn run_within_deadline(root: &std::path::Path, args: &[&str]) -> std::process::Output {

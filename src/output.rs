@@ -17,9 +17,11 @@ pub fn write_report(result: &crate::ScanResult, rendered: &str, path: &Path) -> 
 
 /// Reject every destination that publication would refuse: a C# source name, a
 /// symbolic link, a directory or another path that is not a regular file, a path
-/// without an existing parent directory, and a file that is one of `inputs` or
-/// any C# source under `root`, hard links included. Each destination comes with
-/// the label that names it in errors.
+/// without an existing parent directory, and a file that is one of `inputs`, the
+/// `dotnet-crap.json` in `root` or any C# source under `root`, hard links
+/// included. Each destination comes with the label that names it in errors.
+/// The config in `root` counts even when this scan did not load it, because
+/// other scans may depend on it.
 /// Inputs that are not regular files are left to their readers: a pipe can be
 /// read only once.
 pub fn check_destinations(
@@ -65,6 +67,11 @@ pub fn check_destinations(
             None => Ok(()),
         }
     };
+    // A config that cannot be opened is no destination: those were opened above.
+    let config = root.join(crate::config::FILE_NAME);
+    if config.is_file() && Handle::from_path(&config).is_ok() {
+        reject(&config, "the config file")?;
+    }
     for input in inputs.iter().filter(|input| input.is_file()) {
         reject(input, "an input")?;
     }

@@ -51,6 +51,10 @@ with `--overwrite-baseline`.
 - Otherwise `<root>/dotnet-crap.json` is loaded when it exists. A link to a
   missing file counts as unreadable, not as absent.
 - `--no-config` loads nothing. It conflicts with `--config`.
+- `--output`, `--report` and `--write-baseline` never replace the loaded config,
+  nor `<root>/dotnet-crap.json` when `--no-config` or `--config` leaves it
+  unread. Such a scan exits with code 2 before it writes anything, also with
+  `--overwrite-baseline`. Versions up to 2.6.1 replaced the file.
 
 ## Precedence
 
