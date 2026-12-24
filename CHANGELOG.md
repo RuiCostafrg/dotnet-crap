@@ -23,6 +23,9 @@
 - Fix: an output that would replace a coverage file, the baseline or a C# source,
   or that is not a regular file, is refused before the scan. A bad `--report`
   used to fail after `--output` was written.
+- Fix: an output can no longer replace the config file. This covers the file given
+  with `--config` and the `dotnet-crap.json` in the root, even when `--no-config`
+  or `--config` leaves it unread. `--output dotnet-crap.json` used to overwrite it.
 - Fix: `--coverage` can be a named pipe when the output file already exists. The
   check for overwritten inputs used to block on it.
 - Fix: `collect` refuses a `..` after `{results}`, which let the test command
