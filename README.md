@@ -10,14 +10,14 @@ a refactor, add a missing test or block a new regression in CI.
 
 ## Install
 
-Choose one route. The examples below pin **2.5.0** for reproducibility.
+Choose one route. The examples below pin **2.6.1** for reproducibility.
 
 ```sh
-dotnet tool install --global dotnet-crap --version 2.5.0
+dotnet tool install --global dotnet-crap --version 2.6.1
 dotnet-crap --version
 ```
 
-The [NuGet tool](https://www.nuget.org/packages/dotnet-crap/2.5.0) runs on .NET
+The [NuGet tool](https://www.nuget.org/packages/dotnet-crap/2.6.1) runs on .NET
 10 or 11, on macOS and Linux (x64 or ARM64) and Windows (x64).
 
 <details>
@@ -148,9 +148,9 @@ the pinned release on Ubuntu or macOS, runs the scan, and uploads
 `security-events: write` on the workflow job for this example.
 
 ```yaml
-- uses: RuiCostafrg/dotnet-crap@9e1f394b12f934a8403a9b63425223041c4b7a86 # v2.5.0
+- uses: RuiCostafrg/dotnet-crap@5e1f731b9faf1bd9c2331a6471bccd19e3cd45b0 # v2.6.1
   with:
-    version: '2.5.0'
+    version: '2.6.1'
     scan: true
     sarif: true
     upload-sarif: true
@@ -188,7 +188,7 @@ the test suite and collecting coverage took another 38.2 s.
 | CleanArchitecture | 0.03 s | 16.0 s | 72 / 151 |
 
 These are single wall-time measurements on a shared Ubuntu 26.04 GitHub runner
-on November 19, 2026, **before v1.0.0**, not a 2.5.0 speed claim or a race
+on November 19, 2026, **before v1.0.0**, not a 2.6.1 speed claim or a race
 against a coverage collector. The run used `--skip-unparsed`; CsvHelper skipped
 11 files. CleanArchitecture ran only its selected unit-test project.
 
