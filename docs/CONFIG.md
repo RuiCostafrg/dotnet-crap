@@ -90,8 +90,10 @@ the command line **replaces** the config list; it is not merged.
   eligible C# file in it, the scan says so on standard error. The report and the
   exit code do not change.
 - Ignored directories reached only by walking, as from `.`, are still skipped.
-- `bin`, `obj` and `.git` directories, symlinks, non-`.cs` files and
-  `.g.cs` / `.generated.cs` / `.designer.cs` files are always skipped.
+- `bin`, `obj` and `.git` directories, non-`.cs` files and
+  `.g.cs` / `.generated.cs` / `.designer.cs` files are always skipped. So are
+  symlinks found while walking. A symlink named on the command line is followed,
+  and its target must be inside the root.
 - `--no-ignore` (or `"respect_ignore_files": false`) disables ignore files.
 
 ## Include and exclude globs
