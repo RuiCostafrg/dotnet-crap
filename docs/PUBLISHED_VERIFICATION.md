@@ -128,12 +128,12 @@ release asset, and its archive hashes match the release `sha256.sum`.
 
 Published verification run
 [51356098525](https://github.com/RuiCostafrg/dotnet-crap/actions/runs/51356098525)
-had passed 21 of 24 jobs by the end of attempt 4. The other three have not run
-yet: the `osx-arm64` NuGet.org package and the `macos-26` Action checks with
-NUnit and xUnit. They were cancelled with zero steps before a runner was
-assigned, during a GitHub capacity shortage for macOS arm64 runners. Attempts 1
-to 3 lost the `osx-arm64` release package install the same way, which skipped
-the jobs that depend on it. No job that started failed.
+passed all 24 jobs on attempt 8. In the earlier attempts, macOS arm64 jobs were
+cancelled with zero steps before a runner was assigned, during a GitHub capacity
+shortage. Attempts 1 to 3 lost the `osx-arm64` release package install, which
+skipped the jobs that depend on it. Attempts 4 to 7 lost the `osx-arm64`
+NuGet.org package, along with the `macos-26` Action checks with NUnit (attempt
+4) and xUnit (attempts 4 and 5). No job that started failed.
 
 ## v2.5.0 verification
 
