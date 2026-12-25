@@ -552,7 +552,7 @@ fn span_coverage(
     ranges: &[(usize, usize)],
 ) -> Option<f64> {
     let (total, hit) = span_counts(c, start, end, ranges);
-    (total > 0).then(|| hit as f64 / total as f64)
+    (total > 0).then_some(hit as f64 / total as f64)
 }
 
 /// Count the points, and those with hits, on the lines where `callable_node`
@@ -1924,7 +1924,7 @@ class C<T> {
                 }
             }
             let reference_coverage =
-                (reference_total > 0).then(|| reference_hit as f64 / reference_total as f64);
+                (reference_total > 0).then_some(reference_hit as f64 / reference_total as f64);
             let index = CoverageIndex::new(points.iter().copied());
             assert_eq!(
                 span_counts(&index, start, end, &merged),
