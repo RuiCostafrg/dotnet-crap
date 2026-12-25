@@ -1,35 +1,46 @@
 # Changelog
 
-## Unreleased
+## [2.7.0](https://github.com/RuiCostafrg/dotnet-crap/releases/tag/v2.7.0)
+
+### Behavior changes to check before you upgrade
+
+- **An ignored folder named on the command line is now scanned**, even when an
+  ignore file excludes it or a folder above it, as a named file already was. It
+  selected nothing before, so such commands now score **more files** and can
+  report new violations. A rule that excludes the folder or one above it is
+  lifted there, even where it also matches files inside. Other rules still apply,
+  and a note on standard error says when they leave a named folder empty. To keep
+  leaving the folder out, do not name it, or use `--exclude`. See
+  [ignore files](docs/CONFIG.md#ignore-files).
+- **Output names that differ only in letter case are now refused**, such as
+  `crap.json` and `CRAP.json` in one folder. The scan exits with code 2. On macOS
+  and Windows one report replaced the other. The check is the same on every
+  system, so a command that wrote both files on Linux needs two distinct names.
+
+### Fixes
 
 - A callable written on one line with a lambda or local function, such as
   `int F(string k) => Score(k, s => s.Length > 3);`, now gets coverage from that
   line. It had none, so `--require-coverage` failed although every line was hit.
   Only callables without coverage can change, and only to an equal or **lower**
   score. See [ownership](docs/CSHARP_CALLABLES.md#ownership-and-nested-callables).
-- A folder named on the command line is scanned even when an ignore file excludes
-  it or a folder above it, as a named file already was. It selected nothing
-  before, so such commands now score **more files**. A rule that excludes the
-  folder or one above it is lifted there, even where it also matches files inside.
-  Other rules still apply, and a note on standard error says when they leave a
-  named folder empty. See [ignore files](docs/CONFIG.md#ignore-files).
-- Two outputs of one scan can no longer have names that differ only in letter
-  case, such as `crap.json` and `CRAP.json` in one folder. On macOS and Windows
-  one report replaced the other. The check is the same on every system.
-- Fix: a `dotnet-crap.json` in the root that cannot be read, such as a link to a
+- An output can no longer replace the config file. This covers the file given
+  with `--config` and the `dotnet-crap.json` in the root, even when `--no-config`
+  or `--config` leaves it unread. `--output dotnet-crap.json` used to overwrite it.
+- A `dotnet-crap.json` in the root that cannot be read, such as a link to a
   missing file, exits with code 2 instead of being ignored.
-- Fix: `defines` in the config accepts comma- and semicolon-separated lists, as
+- `defines` in the config accepts comma- and semicolon-separated lists, as
   `--define` does.
-- Fix: an output that would replace a coverage file, the baseline or a C# source,
+- An output that would replace a coverage file, the baseline or a C# source,
   or that is not a regular file, is refused before the scan. A bad `--report`
   used to fail after `--output` was written.
-- Fix: `--coverage` can be a named pipe when the output file already exists. The
+- `--coverage` can be a named pipe when the output file already exists. The
   check for overwritten inputs used to block on it.
-- Fix: `collect` refuses a `..` after `{results}`, which let the test command
+- `collect` refuses a `..` after `{results}`, which let the test command
   write outside the private results folder.
-- Fix: naming a FIFO or socket called `x.cs` no longer hangs the scan. It is
+- Naming a FIFO or socket called `x.cs` no longer hangs the scan. It is
   skipped, like other paths that are not regular files.
-- Fix: with `--write-baseline`, the GitHub Action sets `violations` to 0 and no
+- With `--write-baseline`, the GitHub Action sets `violations` to 0 and no
   longer warns, since that scan accepts every score.
 
 ## [2.6.1](https://github.com/RuiCostafrg/dotnet-crap/releases/tag/v2.6.1)

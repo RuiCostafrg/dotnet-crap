@@ -271,6 +271,18 @@ fn report_over_coverage_input_is_output_error() {
 }
 
 #[test]
+/// A library caller cannot replace the config file in the root either.
+fn report_over_root_config_is_output_error() {
+    let dir = root_with(&[("C.cs", CLASS)]);
+    let config = dir.path().join("dotnet-crap.json");
+    fs::write(&config, r#"{"version":1}"#).unwrap();
+    let result = scan(&options(dir.path())).unwrap();
+    let error = write_report(&result, "report", &config).expect_err("config must be kept");
+    assert_kind(&error, ErrorKind::Output, "aliases the config file");
+    assert_eq!(fs::read_to_string(&config).unwrap(), r#"{"version":1}"#);
+}
+
+#[test]
 /// Collection refuses to replace an existing evidence destination.
 fn existing_collection_output_is_output_error() {
     let dir = root_with(&[("C.cs", CLASS)]);

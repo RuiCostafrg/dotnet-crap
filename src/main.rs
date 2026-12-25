@@ -341,7 +341,14 @@ fn run(args: Args) -> Result<bool> {
     // are checked again when each file is published. An invalid root is left to
     // the scan, which reports it.
     if let Ok(root) = args.root.canonicalize() {
-        let inputs: Vec<PathBuf> = args.coverage.iter().chain(&baseline).cloned().collect();
+        let inputs: Vec<PathBuf> = args
+            .selection
+            .config
+            .iter()
+            .chain(&args.coverage)
+            .chain(&baseline)
+            .cloned()
+            .collect();
         let destinations: Vec<_> = named
             .iter()
             .map(|(flag, path)| (*flag, path.as_path()))
