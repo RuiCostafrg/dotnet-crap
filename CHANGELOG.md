@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+### Fixes
+
+- A baseline entry for a callable in an `#if` branch that the scan did not score
+  no longer counts as `resolved`, nor appears as `absent` in SARIF. This happened
+  in a file that parses only with its `#if` groups resolved, when the baseline was
+  written with other `--define` symbols. Exit codes do not change. See
+  [baselines](docs/BASELINES.md).
+
 ## [2.7.0](https://github.com/RuiCostafrg/dotnet-crap/releases/tag/v2.7.0)
 
 ### Behavior changes to check before you upgrade
