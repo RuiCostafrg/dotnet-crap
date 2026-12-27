@@ -1,4 +1,5 @@
 use crate::error::{ErrorKind, OptionExt, Result, ResultExt};
+use serde::{ser::SerializeSeq, Serialize, Serializer};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::{collections::BTreeMap, path::Path};
@@ -16,129 +17,15 @@ pub fn render(
     fail_on_empty: bool,
     failing_only: bool,
 ) -> Result<String> {
-    let mut results = Vec::new();
-    let mut occurrences = BTreeMap::new();
-    for item in &report.functions {
-        // Distinguish overloads and anonymous callables without including score,
-        // coverage or threshold, which change as a finding is addressed.
-        let occurrence = occurrences
-            .entry((&item.file, &item.kind, &item.name))
-            .or_insert(0usize);
-        let identity = format!(
-            "{}\0{}\0{}\0{}",
-            item.file, item.kind, item.name, occurrence
-        );
-        *occurrence += 1;
-        if failing_only && item.crap <= report.threshold {
-            continue;
-        }
-        if item.crap > report.threshold {
-            let mut score = result(
-                "DNCRAP001",
-                format!(
-                    "{} has CRAP score {:.2}, exceeding threshold {:.2}",
-                    item.name, item.crap, report.threshold
-                ),
-                Some(item),
-                &identity,
-                json!({"score": item.crap, "threshold": report.threshold}),
-            );
-            if let Some(state) = item.baseline {
-                score["baselineState"] = json!(match state {
-                    BaselineState::New => "new",
-                    BaselineState::Worse => "updated",
-                    BaselineState::Unchanged | BaselineState::Improved => "unchanged",
-                });
-            }
-            results.push(score);
-        }
-        if require_coverage && item.coverage.is_none() {
-            results.push(result(
-                "DNCRAP002",
-                format!("{} has no required coverage data", item.name),
-                Some(item),
-                &identity,
-                json!({}),
-            ));
-        } else if require_coverage && !item.unevidenced_lines.is_empty() {
-            results.push(result(
-                "DNCRAP002",
-                format!(
-                    "{} has executable lines without coverage data: {}",
-                    item.name,
-                    item.unevidenced_lines
-                        .iter()
-                        .map(usize::to_string)
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                ),
-                Some(item),
-                &identity,
-                json!({"unevidencedLines": item.unevidenced_lines}),
-            ));
-        }
-    }
-    // Baselined violations that are gone: SARIF's `absent` state reports them
-    // as resolved, without failing anything.
-    for entry in resolved.iter().filter(|_| !failing_only) {
-        let mut absent = result(
-            "DNCRAP001",
-            format!(
-                "{} no longer exceeds threshold {:.2} (was CRAP score {:.2})",
-                entry.signature, report.threshold, entry.crap
-            ),
-            None,
-            &format!(
-                "{}\0{}\0{}\0{}",
-                entry.file, entry.kind, entry.signature, entry.occurrence
-            ),
-            json!({"baselineScore": entry.crap, "threshold": report.threshold}),
-        );
-        absent["kind"] = json!("pass");
-        absent["level"] = json!("none");
-        absent["baselineState"] = json!("absent");
-        absent["locations"] = json!([{"physicalLocation":{
-            "artifactLocation":{"uri":uri(&entry.file),"uriBaseId":"%SRCROOT%"},
-            "region":{"startLine":entry.line}
-        }}]);
-        results.push(absent);
-    }
-    if failing_only
-        && require_coverage
-        && report.functions.iter().any(|item| {
-            item.crap <= report.threshold
-                && (item.coverage.is_none() || !item.unevidenced_lines.is_empty())
-        })
-    {
-        results.push(result(
-            "DNCRAP002",
-            "Required coverage is missing for one or more callables hidden by --failing-only"
-                .into(),
-            None,
-            "filtered-coverage",
-            json!({}),
-        ));
-    }
-    if fail_on_empty && report.functions.is_empty() {
-        results.push(result(
-            "DNCRAP003",
-            "No implemented C# callables found".into(),
-            None,
-            "empty-selection",
-            json!({}),
-        ));
-    }
     let root_uri = root_uri(
         root.to_str()
             .context(ErrorKind::Render, "source root must be valid UTF-8")?,
     );
-    let mut run = json!({
-        "tool":{"driver":{"name":"dotnet-crap","version":env!("CARGO_PKG_VERSION"),"rules":[
-            {"id":"DNCRAP001","shortDescription":{"text":"CRAP score exceeds threshold"}},
-            {"id":"DNCRAP002","shortDescription":{"text":"Required coverage is missing"}},
-            {"id":"DNCRAP003","shortDescription":{"text":"No callables found"}}
-        ]}},"originalUriBaseIds":{"%SRCROOT%":{"uri":root_uri}},"results":results
-    });
+    let tool = json!({"driver":{"name":"dotnet-crap","version":env!("CARGO_PKG_VERSION"),"rules":[
+        {"id":"DNCRAP001","shortDescription":{"text":"CRAP score exceeds threshold"}},
+        {"id":"DNCRAP002","shortDescription":{"text":"Required coverage is missing"}},
+        {"id":"DNCRAP003","shortDescription":{"text":"No callables found"}}
+    ]}});
     // Omitted when nothing is skipped or partial, so unchanged scans keep
     // identical bytes.
     let notification = |path: &str, text: String| {
@@ -161,18 +48,190 @@ pub fn render(
             )
         }))
         .collect();
-    if !notifications.is_empty() {
-        run["invocations"] = json!([{
-            "executionSuccessful": true,
-            "toolExecutionNotifications": notifications
-        }]);
+    let run = Run {
+        invocations: (!notifications.is_empty()).then_some([Invocation {
+            execution_successful: true,
+            tool_execution_notifications: notifications,
+        }]),
+        original_uri_base_ids: json!({"%SRCROOT%":{"uri":root_uri}}),
+        results: Findings {
+            report,
+            resolved,
+            require_coverage,
+            fail_on_empty,
+            failing_only,
+        },
+        tool,
+    };
+    let mut output = serde_json::to_string_pretty(&Log {
+        schema: "https://json.schemastore.org/sarif-2.1.0.json",
+        runs: [run],
+        version: "2.1.0",
+    })
+    .kind(ErrorKind::Render)?;
+    output.push('\n');
+    Ok(output)
+}
+
+// Keep fields in the same lexical order as serde_json::Value's sorted maps.
+#[derive(Serialize)]
+struct Log<'a> {
+    #[serde(rename = "$schema")]
+    schema: &'static str,
+    runs: [Run<'a>; 1],
+    version: &'static str,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Run<'a> {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    invocations: Option<[Invocation; 1]>,
+    original_uri_base_ids: Value,
+    results: Findings<'a>,
+    tool: Value,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Invocation {
+    execution_successful: bool,
+    tool_execution_notifications: Vec<Value>,
+}
+
+struct Findings<'a> {
+    report: &'a Report,
+    resolved: &'a [Entry],
+    require_coverage: bool,
+    fail_on_empty: bool,
+    failing_only: bool,
+}
+
+// Serialize each result directly into the pretty printer so only one finding
+// needs to be held as a JSON tree at a time.
+impl Serialize for Findings<'_> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error> {
+        let &Self {
+            report,
+            resolved,
+            require_coverage,
+            fail_on_empty,
+            failing_only,
+        } = self;
+        let mut results = serializer.serialize_seq(None)?;
+        let mut occurrences = BTreeMap::new();
+        for item in &report.functions {
+            // Distinguish overloads and anonymous callables without including score,
+            // coverage or threshold, which change as a finding is addressed.
+            let occurrence = occurrences
+                .entry((&item.file, &item.kind, &item.name))
+                .or_insert(0usize);
+            let identity = format!(
+                "{}\0{}\0{}\0{}",
+                item.file, item.kind, item.name, occurrence
+            );
+            *occurrence += 1;
+            if failing_only && item.crap <= report.threshold {
+                continue;
+            }
+            if item.crap > report.threshold {
+                let mut score = result(
+                    "DNCRAP001",
+                    format!(
+                        "{} has CRAP score {:.2}, exceeding threshold {:.2}",
+                        item.name, item.crap, report.threshold
+                    ),
+                    Some(item),
+                    &identity,
+                    json!({"score": item.crap, "threshold": report.threshold}),
+                );
+                if let Some(state) = item.baseline {
+                    score["baselineState"] = json!(match state {
+                        BaselineState::New => "new",
+                        BaselineState::Worse => "updated",
+                        BaselineState::Unchanged | BaselineState::Improved => "unchanged",
+                    });
+                }
+                results.serialize_element(&score)?;
+            }
+            if require_coverage && item.coverage.is_none() {
+                results.serialize_element(&result(
+                    "DNCRAP002",
+                    format!("{} has no required coverage data", item.name),
+                    Some(item),
+                    &identity,
+                    json!({}),
+                ))?;
+            } else if require_coverage && !item.unevidenced_lines.is_empty() {
+                results.serialize_element(&result(
+                    "DNCRAP002",
+                    format!(
+                        "{} has executable lines without coverage data: {}",
+                        item.name,
+                        item.unevidenced_lines
+                            .iter()
+                            .map(usize::to_string)
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    ),
+                    Some(item),
+                    &identity,
+                    json!({"unevidencedLines": item.unevidenced_lines}),
+                ))?;
+            }
+        }
+        // Baselined violations that are gone: SARIF's `absent` state reports them
+        // as resolved, without failing anything.
+        for entry in resolved.iter().filter(|_| !failing_only) {
+            let mut absent = result(
+                "DNCRAP001",
+                format!(
+                    "{} no longer exceeds threshold {:.2} (was CRAP score {:.2})",
+                    entry.signature, report.threshold, entry.crap
+                ),
+                None,
+                &format!(
+                    "{}\0{}\0{}\0{}",
+                    entry.file, entry.kind, entry.signature, entry.occurrence
+                ),
+                json!({"baselineScore": entry.crap, "threshold": report.threshold}),
+            );
+            absent["kind"] = json!("pass");
+            absent["level"] = json!("none");
+            absent["baselineState"] = json!("absent");
+            absent["locations"] = json!([{"physicalLocation":{
+                "artifactLocation":{"uri":uri(&entry.file),"uriBaseId":"%SRCROOT%"},
+                "region":{"startLine":entry.line}
+            }}]);
+            results.serialize_element(&absent)?;
+        }
+        if failing_only
+            && require_coverage
+            && report.functions.iter().any(|item| {
+                item.crap <= report.threshold
+                    && (item.coverage.is_none() || !item.unevidenced_lines.is_empty())
+            })
+        {
+            results.serialize_element(&result(
+                "DNCRAP002",
+                "Required coverage is missing for one or more callables hidden by --failing-only"
+                    .into(),
+                None,
+                "filtered-coverage",
+                json!({}),
+            ))?;
+        }
+        if fail_on_empty && report.functions.is_empty() {
+            results.serialize_element(&result(
+                "DNCRAP003",
+                "No implemented C# callables found".into(),
+                None,
+                "empty-selection",
+                json!({}),
+            ))?;
+        }
+        results.end()
     }
-    serde_json::to_string_pretty(&json!({
-        "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
-        "version": "2.1.0",
-        "runs": [run]
-    }))
-    .kind(ErrorKind::Render)
 }
 
 /// Build a rule-specific stable fingerprint and an optional line-only source location.

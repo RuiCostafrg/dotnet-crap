@@ -244,17 +244,14 @@ impl ScanResult {
     pub fn render_filtered(&self, format: ReportFormat, failing_only: bool) -> Result<String> {
         let report = &self.report;
         let output = match format {
-            ReportFormat::Sarif => format!(
-                "{}\n",
-                sarif::render(
-                    report,
-                    &self.resolved,
-                    &self.root,
-                    self.require_coverage,
-                    self.fail_on_empty,
-                    failing_only,
-                )?
-            ),
+            ReportFormat::Sarif => sarif::render(
+                report,
+                &self.resolved,
+                &self.root,
+                self.require_coverage,
+                self.fail_on_empty,
+                failing_only,
+            )?,
             ReportFormat::Json if failing_only => {
                 let mut filtered = serde_json::to_value(report).kind(ErrorKind::Render)?;
                 filtered["functions"]
