@@ -242,3 +242,28 @@ fn directives_lost_in_a_syntax_error_are_an_error_not_a_crash() {
         }
     }
 }
+
+#[test]
+fn sibling_groups_with_nested_alternatives_emit_each_method_once() {
+    let mut source = String::from("class C {\n");
+    let mut expected = Vec::new();
+    for i in 0..128 {
+        source.push_str(&format!(
+            "#if A\n#if B\nint F{i}() => 1;\n#else\nint G{i}() => 2;\n#endif\n#else\nint H{i}() => 3;\n#endif\n"
+        ));
+        for (line, name) in [(4, "F"), (6, "G"), (9, "H")] {
+            expected.push(format!("{}:C.{name}{i}()=1", 9 * i + line));
+        }
+    }
+    source.push_str("}\n");
+    assert_eq!(scores(&source, &[]), expected);
+}
+
+#[test]
+fn groups_after_a_clipped_namespace_keep_their_own_branches() {
+    let source = "#if A\nnamespace N;\nclass C { int M() => 1; }\n#endif\n#if B\nclass D { int F() => 2; }\n#else\nclass E { int G() => 3; }\n#endif\n";
+    assert_eq!(
+        scores(source, &[]),
+        ["3:N.C.M()=1", "6:D.F()=1", "8:E.G()=1"]
+    );
+}
