@@ -4,10 +4,10 @@
 //! with `allow_dtd: false` and no entity resolver, the configuration the
 //! importer used when it built a DOM. [`check`] accepts a report exactly when
 //! that parser would, without building a tree: it keeps the open-element stack,
-//! the in-scope namespace declarations and a few child counts. A rejected report
-//! is handed back to roxmltree only to render its diagnostic, so error messages
-//! and positions are unchanged. [`tokenize`] then streams an accepted report a
-//! second time for the importer.
+//! the in-scope namespace declarations and a few child counts. The node limit
+//! has a fixed diagnostic. Other errors go to roxmltree for their wording
+//! and positions. [`tokenize`] streams an accepted report a second time for
+//! the importer.
 //!
 //! Only predefined and numeric character references exist: no DTD is accepted,
 //! so every other entity reference is rejected, as roxmltree rejects it.
@@ -17,11 +17,15 @@ use std::{
     collections::{HashMap, HashSet},
 };
 
-/// The report is not one roxmltree accepts; the caller renders its message.
-#[derive(Debug, PartialEq, Eq)]
-pub(super) struct Malformed;
+use XmlError::Malformed;
 
-type Res<T> = Result<T, Malformed>;
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum XmlError {
+    Malformed,
+    NodesLimitReached,
+}
+
+type Res<T> = Result<T, XmlError>;
 
 const XML_PREFIX: &str = "xml";
 const XMLNS: &str = "xmlns";
@@ -58,7 +62,7 @@ pub(super) enum End<'a> {
 
 /// Receiver of [`tokenize`] events.
 pub(super) trait Events<'a> {
-    type Error: From<Malformed>;
+    type Error: From<XmlError>;
     fn token(&mut self, token: Token<'a>) -> Result<(), Self::Error>;
 }
 
@@ -236,8 +240,10 @@ struct Checker<'a> {
 
 impl<'a> Checker<'a> {
     fn add_node(&mut self) -> Res<()> {
+        // As in roxmltree, check only when appending a validated node.
+        // Earlier errors on the same token must win over the limit.
         if self.nodes >= self.nodes_limit {
-            return Err(Malformed);
+            return Err(XmlError::NodesLimitReached);
         }
         self.nodes += 1;
         Ok(())
@@ -429,7 +435,7 @@ impl<'a> Checker<'a> {
 }
 
 impl<'a> Events<'a> for Checker<'a> {
-    type Error = Malformed;
+    type Error = XmlError;
 
     fn token(&mut self, token: Token<'a>) -> Res<()> {
         match token {
