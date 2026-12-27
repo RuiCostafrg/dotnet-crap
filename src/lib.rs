@@ -18,7 +18,7 @@ use branches::Variants;
 use sha2::{Digest, Sha256};
 use std::{
     borrow::Cow,
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     fs,
     num::NonZeroUsize,
     path::{Path, PathBuf},
@@ -476,9 +476,14 @@ fn scan_impl(
             .filter_map(|f| f.strip_prefix(&root).ok()?.to_str())
             .map(native_path_key)
             .collect();
+        // Many unmatched callables can share one out-of-scope file.
+        let mut exists = BTreeMap::new();
         comparison.resolved.retain(|&e| {
-            let file = &baseline.entries[e].file;
-            scanned.contains(file.as_str()) || !root.join(file).exists()
+            let file = baseline.entries[e].file.as_str();
+            scanned.contains(file)
+                || !*exists
+                    .entry(file)
+                    .or_insert_with(|| root.join(file).exists())
         });
         for (item, class) in items.iter_mut().zip(&comparison.items) {
             if let Some(class) = class {

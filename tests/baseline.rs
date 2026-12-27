@@ -545,6 +545,39 @@ fn sarif_resolves_only_the_selected_literal_backslash_path() {
 }
 
 #[test]
+fn scoped_scans_keep_every_resolved_entry_in_baseline_order() {
+    let p = Project::new(&[
+        ("A.cs", class("A", &[("Fixed", 2)])),
+        ("B.cs", class("B", &[("Outside", 2), ("AlsoOutside", 2)])),
+        ("C.cs", class("C", &[("Gone", 2), ("Gone", 2), ("Last", 2)])),
+    ]);
+    p.write_baseline(&[]);
+    p.write("A.cs", &class("A", &[]));
+    fs::remove_file(p.root().join("C.cs")).unwrap();
+
+    let output = p.compare(&["--format", "sarif", "A.cs"]);
+    assert_eq!(code(&output), 0, "{}", stderr(&output));
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let results = report["runs"][0]["results"].as_array().unwrap();
+    let signatures: Vec<_> = results
+        .iter()
+        .map(|r| {
+            assert_eq!(r["baselineState"], "absent");
+            r["message"]["text"]
+                .as_str()
+                .unwrap()
+                .split_whitespace()
+                .next()
+                .unwrap()
+        })
+        .collect();
+    assert_eq!(
+        signatures,
+        ["Fixed(int)", "Gone(int)", "Gone(int)", "Last(int)"]
+    );
+}
+
+#[test]
 fn sarif_marks_baseline_states_and_reports_resolved_entries_as_absent() {
     let p = Project::new(&[(
         "A.cs",
