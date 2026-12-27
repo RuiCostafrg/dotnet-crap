@@ -720,6 +720,8 @@ pub(crate) struct Joined<'t> {
     groups: Vec<Placed<'t>>,
     /// Groups by the node that holds them, in source order.
     held: HashMap<usize, Vec<usize>>,
+    /// Source-ordered children shared by all branches with the same parent.
+    branch_children: HashMap<usize, Vec<Node<'t>>>,
     starts: HashMap<usize, Point>,
     ends: HashMap<usize, Point>,
     /// Attribute lists inside a group.
@@ -734,6 +736,7 @@ impl<'t> Joined<'t> {
             root: all.root(),
             groups: Vec::new(),
             held: HashMap::new(),
+            branch_children: HashMap::new(),
             starts: HashMap::new(),
             ends: HashMap::new(),
             conditional: HashSet::new(),
@@ -871,6 +874,11 @@ impl<'t> Joined<'t> {
                 Some((directive, r.parent, b.text.clone()))
             })
             .collect::<Option<_>>()?;
+        for run in &runs {
+            self.branch_children
+                .entry(run.parent.id())
+                .or_insert_with(|| raw_children(run.parent, &self.clipped));
+        }
         self.held
             .entry(parent.id())
             .or_default()
@@ -888,11 +896,8 @@ impl<'t> Joined<'t> {
     fn extend(&mut self, parent: Node<'t>, range: &Range<usize>, hash: Node<'t>, endif: Node<'t>) {
         let mut cursor = parent.walk();
         let solid = |n: &Node<'_>| !is_extra(*n) && !n.byte_range().is_empty();
-        let children: Vec<Node<'t>> = parent.children(&mut cursor).filter(solid).collect();
-        if children
-            .first()
-            .is_none_or(|n| n.start_byte() >= range.start)
-        {
+        let first = parent.children(&mut cursor).find(solid);
+        if first.is_none_or(|n| n.start_byte() >= range.start) {
             let mut node = parent;
             loop {
                 self.starts
@@ -904,7 +909,12 @@ impl<'t> Joined<'t> {
                 }
             }
         }
-        if children.last().is_none_or(|n| n.end_byte() <= range.end) {
+        cursor.reset(parent);
+        let mut more = cursor.goto_last_child();
+        while more && !solid(&cursor.node()) {
+            more = cursor.goto_previous_sibling();
+        }
+        if !more || cursor.node().end_byte() <= range.end {
             // The directive's node includes its line break, its name does not.
             let end = endif.child(0).unwrap_or(endif).end_position();
             let mut node = parent;
@@ -966,15 +976,29 @@ impl<'t> Joined<'t> {
     /// Append the children of `node` that start in `range`.
     fn gather(&self, node: Node<'t>, range: Range<usize>, out: &mut Vec<Node<'t>>) {
         let held = self.held.get(&node.id()).map_or(&[][..], Vec::as_slice);
-        let mut held = held
+        let first = held.partition_point(|&g| self.groups[g].range.start < range.start);
+        let mut held = held[first..]
             .iter()
             .map(|&g| &self.groups[g])
-            .filter(|g| g.range.start >= range.start && g.range.start < range.end)
+            .take_while(|g| g.range.start < range.end)
             .peekable();
         let mut done = range.start;
-        let children = raw_children(node, &self.clipped);
+        let local;
+        let children = match self.branch_children.get(&node.id()) {
+            Some(children) => children,
+            None => {
+                local = raw_children(node, &self.clipped);
+                &local
+            }
+        };
+        // Keep the next sibling visible even when it lies beyond the range:
+        // a bare hash belongs to the conditional directive that follows it.
+        let children = &children[children.partition_point(|n| n.start_byte() < range.start)..];
         for (i, &child) in children.iter().enumerate() {
             let start = child.start_byte();
+            if start >= range.end {
+                break;
+            }
             while let Some(group) = held.next_if(|g| g.range.start <= start) {
                 // Groups inside an emitted one come with its branches.
                 if group.range.start >= done {
@@ -984,7 +1008,7 @@ impl<'t> Joined<'t> {
             }
             let skip = is_conditional(child)
                 || child.kind() == "#" && children.get(i + 1).is_some_and(|n| is_conditional(*n));
-            if start >= done && start < range.end && !skip {
+            if start >= done && !skip {
                 out.push(child);
             }
         }
