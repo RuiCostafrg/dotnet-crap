@@ -18,12 +18,17 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+# A new commit on a pull request cancels the older run. Other runs never share a group.
+concurrency:
+  group: benchmark-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
 jobs:
   compare:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-26.04, macos-26]
+        # macOS runners are scarce, so macOS is measured only when started by hand.
+        os: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-26.04"]' || '["ubuntu-26.04", "macos-26"]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     steps:
