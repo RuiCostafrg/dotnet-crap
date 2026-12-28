@@ -6,25 +6,8 @@ name: Distribution
 on:
   push:
     branches: [main]
-  # The assets need macOS builds, whose runners are scarce, so only pull requests
-  # that change how they are built or installed run this. A release needs it on main.
-  pull_request:
-    paths:
-      - '.github/workflows/build-release.yml'
-      - '.github/workflows/distribution.yml'
-      - '.github/workflows/github-action.yml'
-      - '.github/workflows/installation.yml'
-      - 'Cargo.toml'
-      - 'action.yml'
-      - 'action/**'
-      - 'dist-workspace.toml'
-      - 'packaging/**'
-      - 'scripts/install-dist.py'
-      - 'scripts/pack-dotnet-tool.sh'
-      - 'scripts/prepare-release.py'
-      - 'scripts/stage-dotnet-tool.py'
-      - 'scripts/test-install-action.sh'
-      - 'scripts/verify-installation.py'
+  # Not on pull requests: the assets need macOS builds, whose runners are scarce.
+  # Start it by hand on a branch that changes how they are built or installed.
   workflow_dispatch:
 permissions:
   contents: read
@@ -33,7 +16,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   build:
-    # Fork-hosted workflow runs are skipped; upstream fork PRs remain read-only.
+    # Fork-hosted workflow runs are skipped.
     if: github.repository == 'RuiCostafrg/dotnet-crap'
     uses: ./.github/workflows/build-release.yml
   installation:
