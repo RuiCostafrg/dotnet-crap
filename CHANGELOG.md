@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## [2.8.0](https://github.com/RuiCostafrg/dotnet-crap/releases/tag/v2.8.0)
 
 ### Behavior changes to check before you upgrade
 
@@ -8,8 +8,9 @@
   differently.** When its size times the number of branches in its longest chain
   is over 16 MiB, it is scored through the `--define` fallback, which reads one
   branch of each group, as a file with over 64 branches already was. A dense
-  1 MB file with 16 branches took 1.3 GiB, and each further branch added more. Files up to 256 KiB are not
-  affected. See [limits](docs/PREPROCESSOR.md#limits).
+  1 MB file with 16 branches took 1.3 GiB, and each further branch added more.
+  Files up to 256 KiB are not affected. See
+  [limits](docs/PREPROCESSOR.md#limits).
 
 ### Fixes
 
@@ -18,6 +19,21 @@
   in a file that parses only with its `#if` groups resolved, when the baseline was
   written with other `--define` symbols. Exit codes do not change. See
   [baselines](docs/BASELINES.md).
+
+### Performance
+
+Reports and scores are the same as before. The figures are from generated inputs
+built to show each case, so ordinary projects gain less.
+
+- A file with many `#if` groups side by side is scanned faster: 1.6 s became 0.1 s
+  with 1,000 groups.
+- A SARIF report with 20,000 findings needs about 90% less memory.
+- JSON reports limited to failing callables are rendered about 6 to 10 times faster
+  for 20,000 callables. Scanning still takes most of the total time.
+- A scan of part of a tree against a large baseline checks each file outside the
+  scan once, not once per baseline entry.
+- A Cobertura report that repeats the same source folders thousands of times is
+  read faster, and one refused for having too many XML nodes needs less memory.
 
 ## [2.7.0](https://github.com/RuiCostafrg/dotnet-crap/releases/tag/v2.7.0)
 
