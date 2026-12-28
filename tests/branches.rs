@@ -189,6 +189,27 @@ fn a_chain_of_up_to_64_branches_is_scored_as_written() {
 }
 
 #[test]
+fn the_texts_of_a_file_are_scored_as_written_up_to_16_mib() {
+    // A comment pads the file: it costs one node, whatever its length.
+    let padded = |branches: usize, bytes: usize| {
+        let mut text = chain(branches) + "//";
+        text.push_str(&"x".repeat(bytes - text.len() - 1));
+        text + "\n"
+    };
+    const MIB: usize = 1024 * 1024;
+    assert_eq!(scores(&padded(16, MIB), &[]).len(), 17);
+    // One byte or one branch more is scored with the conditionals resolved.
+    assert_eq!(scores(&padded(16, MIB + 1), &[]), ["35:C.N()=1"]);
+    assert_eq!(scores(&padded(17, MIB), &[]), ["37:C.N()=1"]);
+    assert_eq!(
+        scores(&padded(17, MIB), &["--define", "S2"]),
+        ["7:C.M2()=1", "37:C.N()=1"]
+    );
+    // A file with one text has no limit of its own.
+    assert_eq!(scores(&padded(1, 16 * MIB + 1), &[]).len(), 2);
+}
+
+#[test]
 fn groups_nested_up_to_128_deep_are_scored_as_written() {
     let nested = |depth: usize| {
         format!(

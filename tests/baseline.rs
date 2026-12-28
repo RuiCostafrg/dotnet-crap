@@ -545,6 +545,39 @@ fn sarif_resolves_only_the_selected_literal_backslash_path() {
 }
 
 #[test]
+fn scoped_scans_keep_every_resolved_entry_in_baseline_order() {
+    let p = Project::new(&[
+        ("A.cs", class("A", &[("Fixed", 2)])),
+        ("B.cs", class("B", &[("Outside", 2), ("AlsoOutside", 2)])),
+        ("C.cs", class("C", &[("Gone", 2), ("Gone", 2), ("Last", 2)])),
+    ]);
+    p.write_baseline(&[]);
+    p.write("A.cs", &class("A", &[]));
+    fs::remove_file(p.root().join("C.cs")).unwrap();
+
+    let output = p.compare(&["--format", "sarif", "A.cs"]);
+    assert_eq!(code(&output), 0, "{}", stderr(&output));
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let results = report["runs"][0]["results"].as_array().unwrap();
+    let signatures: Vec<_> = results
+        .iter()
+        .map(|r| {
+            assert_eq!(r["baselineState"], "absent");
+            r["message"]["text"]
+                .as_str()
+                .unwrap()
+                .split_whitespace()
+                .next()
+                .unwrap()
+        })
+        .collect();
+    assert_eq!(
+        signatures,
+        ["Fixed(int)", "Gone(int)", "Gone(int)", "Last(int)"]
+    );
+}
+
+#[test]
 fn sarif_marks_baseline_states_and_reports_resolved_entries_as_absent() {
     let p = Project::new(&[(
         "A.cs",
@@ -708,4 +741,91 @@ fn the_library_scans_against_a_baseline_and_writes_one() {
     })
     .unwrap_err();
     assert_eq!(error.kind(), ErrorKind::InvalidInput);
+}
+
+/// `Read` with `ifs` branches, whose header an `#if NET` splits, so the file is
+/// scored for one branch only; `Other` is in both.
+fn split_header(ifs: usize, other: usize) -> String {
+    let body = method("Read", ifs);
+    let body = body.split_once('\n').unwrap().1;
+    format!(
+        "class A\n{{\n#if NET\n    int Read(long a)\n    {{\n        a++;\n#else\n    int Read(int a)\n    {{\n#endif\n{}{}}}\n",
+        body.split_once('\n').unwrap().1,
+        method("Other", other)
+    )
+}
+
+#[test]
+fn entries_of_an_unscored_branch_are_not_resolved() {
+    for (written, compared) in [
+        (&["--define", "NET"][..], &[][..]),
+        (&[], &["--define", "NET"]),
+    ] {
+        let p = Project::new(&[("A.cs", split_header(2, 2))]);
+        p.write_baseline(written);
+
+        let same = p.compare(written);
+        assert!(
+            stdout(&same).contains("0 new, 0 worse, 2 unchanged, 0 improved, 0 resolved"),
+            "{same:?}"
+        );
+        let other = p.compare(compared);
+        assert!(
+            stdout(&other).contains("1 new, 0 worse, 1 unchanged, 0 improved, 0 resolved"),
+            "{other:?}"
+        );
+    }
+}
+
+#[test]
+fn fixed_and_deleted_callables_of_a_file_with_unscored_branches_are_resolved() {
+    let p = Project::new(&[("A.cs", split_header(2, 2))]);
+    p.write_baseline(&[]);
+
+    // `Other` now passes; `Read` still fails.
+    p.write("A.cs", &split_header(2, 0));
+    let fixed = p.compare(&[]);
+    assert!(
+        stdout(&fixed).contains("0 new, 0 worse, 1 unchanged, 0 improved, 1 resolved"),
+        "{fixed:?}"
+    );
+    // `Other` is nowhere in the file.
+    p.write("A.cs", &split_header(2, 0).replace("Other", "Renamed"));
+    let deleted = p.compare(&[]);
+    assert!(
+        stdout(&deleted).contains("0 new, 0 worse, 1 unchanged, 0 improved, 1 resolved"),
+        "{deleted:?}"
+    );
+}
+
+#[test]
+fn entries_of_an_unscored_branch_follow_a_moved_file() {
+    let p = Project::new(&[("A.cs", split_header(2, 0))]);
+    p.write_baseline(&["--define", "NET"]);
+    fs::rename(p.root().join("A.cs"), p.root().join("B.cs")).unwrap();
+
+    let moved = p.compare(&["--baseline-move", "A.cs=B.cs"]);
+    assert!(
+        stdout(&moved).contains("1 new, 0 worse, 0 unchanged, 0 improved, 0 resolved"),
+        "{moved:?}"
+    );
+}
+
+#[test]
+fn coverage_excluded_callables_of_a_file_with_unscored_branches_are_resolved() {
+    let p = Project::new(&[("A.cs", split_header(2, 2))]);
+    p.write_baseline(&[]);
+    p.write(
+        "A.cs",
+        &split_header(2, 2).replace(
+            "    int Other",
+            "    [ExcludeFromCodeCoverage]\n    int Other",
+        ),
+    );
+
+    let excluded = p.compare(&["--skip-coverage-excluded"]);
+    assert!(
+        stdout(&excluded).contains("0 new, 0 worse, 1 unchanged, 0 improved, 1 resolved"),
+        "{excluded:?}"
+    );
 }

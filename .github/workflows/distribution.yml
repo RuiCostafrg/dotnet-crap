@@ -6,7 +6,25 @@ name: Distribution
 on:
   push:
     branches: [main]
+  # The assets need macOS builds, whose runners are scarce, so only pull requests
+  # that change how they are built or installed run this. A release needs it on main.
   pull_request:
+    paths:
+      - '.github/workflows/build-release.yml'
+      - '.github/workflows/distribution.yml'
+      - '.github/workflows/github-action.yml'
+      - '.github/workflows/installation.yml'
+      - 'Cargo.toml'
+      - 'action.yml'
+      - 'action/**'
+      - 'dist-workspace.toml'
+      - 'packaging/**'
+      - 'scripts/install-dist.py'
+      - 'scripts/pack-dotnet-tool.sh'
+      - 'scripts/prepare-release.py'
+      - 'scripts/stage-dotnet-tool.py'
+      - 'scripts/test-install-action.sh'
+      - 'scripts/verify-installation.py'
   workflow_dispatch:
 permissions:
   contents: read
