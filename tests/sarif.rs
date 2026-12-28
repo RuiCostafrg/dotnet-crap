@@ -18,10 +18,13 @@ fn decode(output: std::process::Output) -> (i32, Value) {
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
-    (
-        output.status.code().unwrap(),
-        serde_json::from_slice(&output.stdout).unwrap(),
-    )
+    // The original Value-based renderer sorted every object by key. Check
+    // the exact wire format, including indentation and the one trailing LF.
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let mut expected = serde_json::to_vec_pretty(&report).unwrap();
+    expected.push(b'\n');
+    assert_eq!(output.stdout, expected);
+    (output.status.code().unwrap(), report)
 }
 
 fn results(report: &Value) -> &[Value] {
@@ -118,6 +121,18 @@ fn file_uri_expectations_distinguish_drive_paths_and_unc_authorities() {
         expected_file_uri_tail(r"/source\root", false),
         "/source\\root/"
     );
+}
+
+#[test]
+fn skipped_file_notifications_precede_results_in_pretty_output() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("broken.cs"), "class Broken {").unwrap();
+    fs::write(dir.path().join("good.cs"), "class C { int F() => 1; }").unwrap();
+    let (code, report) = scan(dir.path(), &["--skip-unparsed", "--threshold", "0"]);
+    assert_eq!(code, 1);
+    assert_eq!(results(&report).len(), 1);
+    let notes = &report["runs"][0]["invocations"][0]["toolExecutionNotifications"];
+    assert_eq!(notes.as_array().unwrap().len(), 1);
 }
 
 #[test]
