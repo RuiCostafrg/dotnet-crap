@@ -192,7 +192,8 @@ in the summary as a failure row.
 Compare only measurements taken on one runner with one toolchain and one corpus,
 preferably within one `--baseline` invocation. Timings from shared CI runners are
 observations, not budgets. The `Benchmark` workflow builds the PR base and head in
-the same job on Linux and macOS and uploads JSON plus a Linux `perf` profile. It builds
+the same job on Linux and uploads JSON plus a `perf` profile; started by hand, it
+also measures `origin/main` against the chosen ref on macOS. It builds
 both with the `dist` profile when both define it and with `release` otherwise (so the
 two are always built alike), and the summary names the profile. Do not compare
 numbers across its jobs. When the head binary accepts `--jobs`, the workflow also

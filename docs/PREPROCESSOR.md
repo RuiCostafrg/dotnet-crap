@@ -93,8 +93,9 @@ The trees are then scored as one, with the nodes of each branch in order.
   one more parse for each further branch of the longest chain, and a branch
   without code can take one more. A file with an `#else` takes about twice the
   time of one without. The trees are held together while the file is scored, so
-such a file uses memory for each of them, up to 64 trees. `--jobs` limits how
-many files are read at once, not this memory.
+  such a file uses memory for each of them, up to 64 trees and 16 MiB of text
+  (see [Limits](#limits)). That was about 1.5 GiB for one file of dense methods.
+  `--jobs` limits how many files are read at once, not this memory.
 - A file-scoped namespace inside an `#if` scopes the rest of its own branch, not
   the other branches and not what follows the `#endif`.
 - `[ExcludeFromCodeCoverage]` inside an `#if` is ignored
@@ -159,7 +160,10 @@ such check, because the fallback blanks every directive line it reads as code.
 ## Limits
 
 - A file is scored as written up to 64 texts, so up to 64 branches in one chain,
-  and up to 128 nested `#if` groups. Beyond either it uses the fallback.
+  and up to 128 nested `#if` groups. The texts may add up to 16 MiB, so a file
+  over 256 KiB can have fewer branches: 16 at 1 MiB, 2 at 8 MiB. A file that
+  needs only one text has no such limit. Beyond any of these it uses the
+  fallback, which scores one branch of each group.
 - Inside an `#if`, a block comment or a verbatim or raw string that contains an
   `#else`, `#elif` or `#endif` line of no group of its own is a syntax error:
   the line ends the branch when the compiler skips it and is text when it does

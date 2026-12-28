@@ -33,7 +33,7 @@ own selection.
 | Workflow | Trigger | Purpose |
 | --- | --- | --- |
 | `build-release.yml` | `workflow_call` | Build all cargo-dist archives, shell installer and formula; pack and locally install the .NET tool; validate the exact asset set; upload `release-assets` with its digest. Read-only token. |
-| `distribution.yml` | PR, main push, dispatch | Build candidate assets, then verify shell/Homebrew installation and the Action. An isolated main-only job uploads SARIF. |
+| `distribution.yml` | main push, dispatch, PR that changes packaging or these workflows | Build candidate assets, then verify shell/Homebrew installation and the Action. An isolated main-only job uploads SARIF. |
 | `installation.yml` | `workflow_call` | Run the generated shell installer and formula against candidate archives through a temporary local tap. |
 | `github-action.yml` | `workflow_call` | Exercise the candidate Action with fresh NUnit/MSTest Coverlet coverage on Linux/macOS. |
 | `release.yml` | `v*` push, dry-run dispatch | Require qualified main CI, build and verify candidate assets, then request owner approval for GitHub publication. |
@@ -42,7 +42,8 @@ own selection.
 
 The .NET tool contains `linux-x64`, `linux-arm64`, `osx-x64`, `osx-arm64`
 and `win-x64`. Candidate installed-tool CI covers `linux-x64`, `osx-arm64`
-and `win-x64`; the published verifier covers all five. Building an archive
+and `win-x64`, with `osx-arm64` only on `main` because hosted macOS runners are
+scarce; the published verifier covers all five. Building an archive
 alone does not demonstrate installed-tool behavior. Candidate installation
 uses local artifacts and a fake `gh`; live verification uses real immutable
 release assets and provenance. See [published verification](PUBLISHED_VERIFICATION.md).

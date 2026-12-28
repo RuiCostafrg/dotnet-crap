@@ -18,7 +18,7 @@ use branches::Variants;
 use sha2::{Digest, Sha256};
 use std::{
     borrow::Cow,
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     fs,
     num::NonZeroUsize,
     path::{Path, PathBuf},
@@ -339,6 +339,9 @@ struct FileScan {
     partial: Option<PartialFile>,
     /// Callables left out because of `[ExcludeFromCodeCoverage]`.
     coverage_excluded: usize,
+    /// Baseline entries that may be for a callable in an `#if` branch this scan
+    /// did not score, so it cannot call them resolved.
+    unscored_entries: Vec<usize>,
 }
 
 /// Shared [`scan`] body; with `want_sources`, also returns facts for each
@@ -415,7 +418,11 @@ fn scan_impl(
         })
         .collect::<Result<Vec<_>>>()?;
     let kinds = analysis::KindTable::new(&tree_sitter_c_sharp::LANGUAGE.into());
+    let by_file = baseline
+        .as_ref()
+        .map(|b| baseline::ByFile::new(&b.entries, &args.baseline_moves));
     let context = FileContext {
+        baseline: by_file.as_ref(),
         root: &root,
         coverage: coverage.as_ref(),
         kinds: &kinds,
@@ -437,6 +444,7 @@ fn scan_impl(
     let mut skipped = Vec::new();
     let mut partial = Vec::new();
     let mut coverage_excluded = 0;
+    let mut unscored_entries = BTreeSet::new();
     let mut source_hashes = Vec::with_capacity(scanned.len());
     let mut sources = Vec::new();
     for mut file in scanned {
@@ -444,6 +452,7 @@ fn scan_impl(
         skipped.extend(file.skipped.take());
         partial.extend(file.partial.take());
         coverage_excluded += file.coverage_excluded;
+        unscored_entries.extend(file.unscored_entries);
         if want_sources {
             sources.push(ScannedSource {
                 path: file.path.clone(),
@@ -467,15 +476,24 @@ fn scan_impl(
         );
         // An unmatched entry is resolved only when its file was scanned or
         // no longer exists; entries for files outside this scan's selection
-        // (other paths, excluded or unchanged files) are out of scope.
+        // (other paths, excluded or unchanged files) are out of scope, and so
+        // are entries for `#if` branches the fallback left out.
         let scanned: BTreeSet<_> = files
             .iter()
             .filter_map(|f| f.strip_prefix(&root).ok()?.to_str())
             .map(native_path_key)
             .collect();
+        // Many unmatched callables can share one out-of-scope file.
+        let mut exists = BTreeMap::new();
         comparison.resolved.retain(|&e| {
-            let file = &baseline.entries[e].file;
-            scanned.contains(file.as_str()) || !root.join(file).exists()
+            if unscored_entries.contains(&e) {
+                return false;
+            }
+            let file = baseline.entries[e].file.as_str();
+            scanned.contains(file)
+                || !*exists
+                    .entry(file)
+                    .or_insert_with(|| root.join(file).exists())
         });
         for (item, class) in items.iter_mut().zip(&comparison.items) {
             if let Some(class) = class {
@@ -571,6 +589,7 @@ fn native_path_key(path: &str) -> Cow<'_, str> {
 
 /// Inputs shared by every per-file scan, read-only across workers.
 struct FileContext<'a> {
+    baseline: Option<&'a baseline::ByFile<'a>>,
     root: &'a Path,
     coverage: Option<&'a Coverage>,
     kinds: &'a analysis::KindTable,
@@ -642,6 +661,7 @@ impl FileContext<'_> {
         // directives are gone and whose kept branches may not be the ones the
         // build compiled.
         let mut resolved_text = false;
+        let mut unscored_entries = Vec::new();
         let written = self.read_branches(parser, text, tree);
         let (source, written) = if !written.has_error() && written.join().misplaced().is_empty() {
             (source, written)
@@ -658,6 +678,9 @@ impl FileContext<'_> {
                 }
                 Some(Reparsed::Resolved(resolved, tree)) => {
                     drop(original);
+                    if let Some(baseline) = self.baseline {
+                        unscored_entries = baseline.still_named(&relative, &source);
+                    }
                     drop(source);
                     resolved_text = true;
                     (resolved, Variants::single(tree))
@@ -689,6 +712,7 @@ impl FileContext<'_> {
                         }),
                         partial: None,
                         coverage_excluded: 0,
+                        unscored_entries: Vec::new(),
                     });
                 }
                 None => fail!(Syntax, "invalid C# syntax in {relative}"),
@@ -719,6 +743,9 @@ impl FileContext<'_> {
             1_000_000,
             1_000_000,
         )?;
+        if let Some(baseline) = self.baseline {
+            unscored_entries = baseline.without_scored(unscored_entries, &items);
+        }
         // Executable lines are derived only from text as written.
         if let (Some(points), false) = (&points, resolved_text) {
             analysis::complete_coverage(self.kinds, tree, &source, points, &mut items);
@@ -745,6 +772,7 @@ impl FileContext<'_> {
             skipped: None,
             partial,
             coverage_excluded,
+            unscored_entries,
         })
     }
 
