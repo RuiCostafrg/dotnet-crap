@@ -33,7 +33,7 @@ own selection.
 | Workflow | Trigger | Purpose |
 | --- | --- | --- |
 | `build-release.yml` | `workflow_call` | Build all cargo-dist archives, shell installer and formula; pack and locally install the .NET tool; validate the exact asset set; upload `release-assets` with its digest. Read-only token. |
-| `distribution.yml` | main push, dispatch, PR that changes packaging or these workflows | Build candidate assets, then verify shell/Homebrew installation and the Action. An isolated main-only job uploads SARIF. |
+| `distribution.yml` | main push, dispatch (use it on a branch that changes packaging) | Build candidate assets, then verify shell/Homebrew installation and the Action. An isolated main-only job uploads SARIF. |
 | `installation.yml` | `workflow_call` | Run the generated shell installer and formula against candidate archives through a temporary local tap. |
 | `github-action.yml` | `workflow_call` | Exercise the candidate Action with fresh NUnit/MSTest Coverlet coverage on Linux/macOS. |
 | `release.yml` | `v*` push, dry-run dispatch | Require qualified main CI, build and verify candidate assets, then request owner approval for GitHub publication. |
