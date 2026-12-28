@@ -23,7 +23,7 @@ use self::xml::{End, Events, Index, Level, Malformed, Role, Token};
 use crate::error::{fail, Error, ErrorKind, OptionExt, Result, ResultExt};
 use std::{
     borrow::Cow,
-    collections::{BTreeMap, BTreeSet, HashMap},
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     fs,
     io::Read,
     path::{Path, PathBuf},
@@ -248,6 +248,7 @@ fn source_prefixes(index: &Index<'_>, root: &Path) -> Result<Vec<PathBuf>> {
         fail!(Cobertura, "duplicate <sources> elements");
     }
     let mut prefixes = Vec::new();
+    let mut seen = HashSet::new();
     for source in &index.prefixes {
         if source.has_element {
             fail!(
@@ -262,11 +263,16 @@ fn source_prefixes(index: &Index<'_>, root: &Path) -> Result<Vec<PathBuf>> {
         let text =
             normalize_path(raw).context(ErrorKind::Cobertura, "invalid Cobertura source prefix")?;
         let path = PathBuf::from(&text);
-        prefixes.push(if is_host_absolute(&text) {
+        let prefix = if is_host_absolute(&text) {
             path
         } else {
             root.join(path)
-        });
+        };
+        // Validate every entry, then keep the first spelling of each anchored
+        // path in report order for all relative filenames.
+        if seen.insert(prefix.clone()) {
+            prefixes.push(prefix);
+        }
     }
     Ok(prefixes)
 }
@@ -463,10 +469,7 @@ fn resolve_filename(
             &mut outside,
         )?;
     } else {
-        // An already-tried base joins to the same candidate path, so resolving
-        // it again can neither add a candidate nor raise a new error. Coverlet
-        // usually lists the project root itself as the only prefix.
-        for prefix in first_occurrences(prefixes) {
+        for prefix in prefixes {
             add_candidate(root, prefix, &path, sources, &mut candidates, &mut outside)?;
         }
         // Use the root as a fallback when there are no prefixes, when no prefix
@@ -528,15 +531,6 @@ fn resolve_filename(
     Ok(sources
         .contains_key(relative.as_ref())
         .then(|| relative.into_owned()))
-}
-
-/// Each distinct prefix once, in its original order.
-fn first_occurrences(prefixes: &[PathBuf]) -> impl Iterator<Item = &PathBuf> {
-    prefixes
-        .iter()
-        .enumerate()
-        .filter(|(index, prefix)| !prefixes[..*index].contains(prefix))
-        .map(|(_, prefix)| prefix)
 }
 
 /// Add one exact candidate. Existing files are canonicalized and contained; an
@@ -738,19 +732,15 @@ mod resource_tests {
 
     #[test]
     fn repeated_prefixes_are_tried_once_in_original_order() {
-        let paths = |names: &[&str]| {
-            names
-                .iter()
-                .map(std::path::PathBuf::from)
-                .collect::<Vec<_>>()
-        };
-        let prefixes = paths(&["/r", "/a", "/r", "/b", "/a", "/r"]);
-        let distinct: Vec<_> = super::first_occurrences(&prefixes).collect();
-        assert_eq!(
-            distinct,
-            paths(&["/r", "/a", "/b"]).iter().collect::<Vec<_>>()
-        );
-        assert_eq!(super::first_occurrences(&[]).count(), 0);
+        let text = "<coverage><sources>
+            <source>z/</source><source>a</source><source>z</source>
+            <source>b</source><source>a</source>
+        </sources></coverage>";
+        let index = super::check_document(text, super::NODES_LIMIT).unwrap();
+        let root = std::path::Path::new("root");
+        let prefixes = super::source_prefixes(&index, root).unwrap();
+        assert_eq!(prefixes, ["z", "a", "b"].map(|name| root.join(name)));
+        assert_eq!(prefixes[0].as_os_str(), root.join("z/").as_os_str());
     }
 
     #[test]
