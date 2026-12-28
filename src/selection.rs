@@ -209,6 +209,109 @@ pub(crate) struct Selection {
     pub(crate) emptied: BTreeMap<PathBuf, Vec<PathBuf>>,
 }
 
+/// Start at the root so all applicable ignore files participate.
+fn source_walk(
+    root: &Path,
+    related: impl Fn(&Path) -> bool + Send + Sync + 'static,
+) -> ignore::Walk {
+    WalkBuilder::new(root)
+        .hidden(false)
+        .git_ignore(true)
+        .ignore(true)
+        .require_git(false)
+        .parents(false)
+        .git_global(false)
+        .git_exclude(false)
+        .follow_links(false)
+        .filter_entry(move |e| {
+            let file_type = e.file_type();
+            related(e.path())
+                && (e.depth() == 0
+                    || !(file_type.is_some_and(|t| t.is_symlink())
+                        || file_type.is_some_and(|t| t.is_dir())
+                            && is_excluded_dir_name(&e.file_name().to_string_lossy())))
+        })
+        .build()
+}
+
+fn ignored_files(candidate: &Path, eligible: &impl Fn(&Path) -> bool) -> Vec<PathBuf> {
+    walk_all(candidate)
+        .flatten()
+        .filter(|e| e.file_type().is_file() && eligible(e.path()))
+        .map(walkdir::DirEntry::into_path)
+        .collect()
+}
+
+/// Try one root walk for distinct sibling directories. On any input or walk
+/// error, retry individually so the first reported error follows argument order.
+fn select_siblings(
+    root: &Path,
+    paths: &[PathBuf],
+    eligible: &impl Fn(&Path) -> bool,
+) -> Option<Selection> {
+    let mut candidates = Vec::with_capacity(paths.len());
+    let mut names = BTreeSet::new();
+    for path in paths {
+        let candidate = root.join(path).canonicalize().ok()?;
+        let relative = candidate.strip_prefix(root).ok()?;
+        if relative.as_os_str().is_empty()
+            || relative
+                .components()
+                .any(|part| part.as_os_str().to_str().is_some_and(is_excluded_dir_name))
+            || !candidate.is_dir()
+            || candidates
+                .first()
+                .is_some_and(|first: &PathBuf| first.parent() != candidate.parent())
+            || !names.insert(candidate.file_name()?.to_owned())
+        {
+            return None;
+        }
+        candidates.push(candidate);
+    }
+    let parent = candidates.first()?.parent()?.to_owned();
+    let walker = source_walk(root, move |path| {
+        parent.starts_with(path)
+            || path
+                .strip_prefix(&parent)
+                .ok()
+                .and_then(|relative| relative.iter().next())
+                .is_some_and(|name| names.contains(name))
+    });
+    let mut files = BTreeSet::new();
+    let mut reached = BTreeSet::new();
+    let depth = candidates[0].strip_prefix(root).ok()?.components().count();
+    for entry in walker {
+        let entry = entry.ok()?;
+        if entry.depth() == depth {
+            reached.insert(entry.into_path());
+        } else if entry.file_type().is_some_and(|t| t.is_file()) && eligible(entry.path()) {
+            files.insert(entry.into_path());
+        }
+    }
+
+    let mut emptied = BTreeMap::new();
+    for (path, candidate) in paths.iter().zip(candidates) {
+        if !reached.contains(&candidate) {
+            walk_ignored(root, &candidate, |file| {
+                if eligible(file) {
+                    files.insert(file.to_owned());
+                }
+                Ok(())
+            })
+            .ok()?;
+        }
+        // Path ordering groups every descendant immediately after its directory.
+        if !files
+            .range(candidate.clone()..)
+            .next()
+            .is_some_and(|file| file.starts_with(&candidate))
+        {
+            emptied.insert(path.clone(), ignored_files(&candidate, eligible));
+        }
+    }
+    Some(Selection { files, emptied })
+}
+
 /// Resolve inputs against the canonical root and collect eligible `.cs` files.
 /// An empty input list selects the root; escaping the root is an error.
 pub(crate) fn select(root: &Path, paths: &[PathBuf], filters: &Filters<'_>) -> Result<Selection> {
@@ -222,6 +325,11 @@ pub(crate) fn select(root: &Path, paths: &[PathBuf], filters: &Filters<'_>) -> R
                 .strip_prefix(root)
                 .is_ok_and(|relative| patterns.allows(relative))
     };
+    if filters.respect_ignore_files && paths.len() > 1 {
+        if let Some(selection) = select_siblings(root, paths, &eligible) {
+            return Ok(selection);
+        }
+    }
     let mut files = BTreeSet::new();
     let mut emptied = BTreeMap::new();
     for path in if paths.is_empty() {
@@ -260,29 +368,10 @@ pub(crate) fn select(root: &Path, paths: &[PathBuf], filters: &Filters<'_>) -> R
             }
         } else if filters.respect_ignore_files {
             // Walk from the root so its ignore files apply, pruned to the selection.
-            let walker = WalkBuilder::new(root)
-                .hidden(false)
-                .git_ignore(true)
-                .ignore(true)
-                .require_git(false)
-                .parents(false)
-                .git_global(false)
-                .git_exclude(false)
-                .follow_links(false)
-                .filter_entry({
-                    let candidate = candidate.clone();
-                    move |e| {
-                        let related =
-                            e.path().starts_with(&candidate) || candidate.starts_with(e.path());
-                        let file_type = e.file_type();
-                        related
-                            && (e.depth() == 0
-                                || !(file_type.is_some_and(|t| t.is_symlink())
-                                    || file_type.is_some_and(|t| t.is_dir())
-                                        && is_excluded_dir_name(&e.file_name().to_string_lossy())))
-                    }
-                })
-                .build();
+            let walker = source_walk(root, {
+                let candidate = candidate.clone();
+                move |path| path.starts_with(&candidate) || candidate.starts_with(path)
+            });
             let mut reached = false;
             for entry in walker {
                 let e = entry.kind(ErrorKind::Io)?;
@@ -297,12 +386,7 @@ pub(crate) fn select(root: &Path, paths: &[PathBuf], filters: &Filters<'_>) -> R
             }
             // Only for the note, so an entry that cannot be read is no error.
             if !paths.is_empty() && !found {
-                let ignored: Vec<PathBuf> = walk_all(&candidate)
-                    .flatten()
-                    .filter(|e| e.file_type().is_file() && eligible(e.path()))
-                    .map(walkdir::DirEntry::into_path)
-                    .collect();
-                emptied.insert(path, ignored);
+                emptied.insert(path, ignored_files(&candidate, &eligible));
             }
         } else {
             for entry in walk_all(&candidate) {
@@ -354,6 +438,61 @@ mod tests {
     fn pick(root: &Path, paths: &[&str], filters: &Filters<'_>) -> Vec<String> {
         let paths: Vec<PathBuf> = paths.iter().map(PathBuf::from).collect();
         names(root, select(root, &paths, filters).unwrap().files)
+    }
+
+    #[test]
+    fn sibling_walk_matches_individual_selections_and_notes() {
+        let (_d, root) = tree(&[
+            "src/a/Keep.cs",
+            "src/a/Skip.cs",
+            "src/a/sub/Drop.cs",
+            "src/aa/Skip.cs",
+            "src/aa/obj/Other.cs",
+            "src/other/Keep.cs",
+            "src/hidden/Keep.cs",
+            "src/hidden/Skip.cs",
+            "src/hidden/Drop.cs",
+            "src/empty/Drop.cs",
+            "src/Keep.cs",
+            "other/Keep.cs",
+        ]);
+        fs::write(root.join(".gitignore"), "src/hidden/\nSkip.cs\n").unwrap();
+        fs::write(root.join("src/.ignore"), "Drop.cs\n").unwrap();
+        fs::write(root.join("src/a/.gitignore"), "!Skip.cs\n").unwrap();
+        let paths = ["src/hidden", "./src/empty", "src/aa", "src/a"].map(PathBuf::from);
+        let include = globs(&["src/**"]);
+        let exclude = globs(&["**/Keep.cs"]);
+        for filters in [
+            ON,
+            Filters {
+                include: &include,
+                exclude: &exclude,
+                ..ON
+            },
+        ] {
+            let mut expected = Selection {
+                files: BTreeSet::new(),
+                emptied: BTreeMap::new(),
+            };
+            for path in &paths {
+                let one = select(&root, std::slice::from_ref(path), &filters).unwrap();
+                expected.files.extend(one.files);
+                expected.emptied.extend(one.emptied);
+            }
+            let actual = select(&root, &paths, &filters).unwrap();
+            assert_eq!(actual.files, expected.files);
+            assert_eq!(actual.emptied, expected.emptied);
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn sibling_walk_uses_canonical_inputs_without_following_nested_links() {
+        let (_d, root) = tree(&["a/A.cs", "b/B.cs", "other/C.cs"]);
+        std::os::unix::fs::symlink("a", root.join("alias")).unwrap();
+        std::os::unix::fs::symlink("../other", root.join("b/link")).unwrap();
+        assert_eq!(pick(&root, &["b", "alias"], &ON), ["a/A.cs", "b/B.cs"]);
+        assert_eq!(pick(&root, &["alias", "a", "b"], &ON), ["a/A.cs", "b/B.cs"]);
     }
 
     #[test]
@@ -567,6 +706,18 @@ mod tests {
         std::os::unix::fs::symlink(root.join("a.cs"), root.join("link.cs")).unwrap();
         std::os::unix::fs::symlink(root.join("real"), root.join("linkdir")).unwrap();
         assert_eq!(pick(&root, &[], &ON), ["a.cs", "real/b.cs"]);
+    }
+
+    #[test]
+    fn sibling_inputs_report_the_first_invalid_argument() {
+        let (_d, root) = tree(&["a/A.cs", "b/B.cs"]);
+        for (first, second) in [("missing", ".."), ("..", "missing")] {
+            let paths = ["a", "b", first, second].map(PathBuf::from);
+            let expected = select(&root, &paths[2..3], &ON).unwrap_err();
+            let actual = select(&root, &paths, &ON).unwrap_err();
+            assert_eq!(actual.kind(), ErrorKind::InvalidInput);
+            assert_eq!(actual.to_string(), expected.to_string());
+        }
     }
 
     #[test]
