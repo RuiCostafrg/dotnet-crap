@@ -120,6 +120,16 @@ fn real_json_reports_validate() {
     assert!(!value["functions"].as_array().unwrap().is_empty());
     assert!(value["functions"][0]["coverage"].is_null());
 
+    let filtered = run(
+        plain.path(),
+        &["--format", "json", "--threshold", "0", "--failing-only"],
+    );
+    let value = stdout_json(&filtered);
+    assert_valid(&report, &value, "filtered report");
+    let mut expected = serde_json::to_vec_pretty(&value).unwrap();
+    expected.push(b'\n');
+    assert_eq!(filtered.stdout, expected);
+
     // Skipped files.
     let skipped = accuracy_copy();
     fs::write(skipped.path().join("Broken.cs"), "class { { {").unwrap();

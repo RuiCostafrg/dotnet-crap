@@ -255,25 +255,8 @@ impl ScanResult {
                     failing_only,
                 )?
             ),
-            ReportFormat::Json if failing_only => {
-                let mut filtered = serde_json::to_value(report).kind(ErrorKind::Render)?;
-                filtered["functions"]
-                    .as_array_mut()
-                    .expect("report functions serialize as an array")
-                    .retain(|item| {
-                        item["crap"]
-                            .as_f64()
-                            .is_some_and(|score| score > report.threshold)
-                    });
-                format!(
-                    "{}\n",
-                    serde_json::to_string_pretty(&filtered).kind(ErrorKind::Render)?
-                )
-            }
-            ReportFormat::Json => format!(
-                "{}\n",
-                serde_json::to_string_pretty(report).kind(ErrorKind::Render)?
-            ),
+            ReportFormat::Json if failing_only => report::render_json(report, true)?,
+            ReportFormat::Json => report::render_json(report, false)?,
             ReportFormat::Xml => report_markup::xml(report, failing_only),
             ReportFormat::Html => report_markup::html(report, failing_only),
             ReportFormat::Text => self.render_text(&TextView {

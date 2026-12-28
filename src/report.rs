@@ -1,6 +1,10 @@
 //! Typed report model and text rendering.
 
-use serde::Serialize;
+use crate::error::{ErrorKind, ResultExt};
+use serde::{
+    ser::{Error as _, SerializeMap, SerializeSeq},
+    Serialize, Serializer,
+};
 
 /// Supported report output formats.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -140,6 +144,87 @@ pub struct Report {
 /// Whether a count is left out of the JSON report.
 fn is_zero(count: &usize) -> bool {
     *count == 0
+}
+
+/// Serialize one value in the sorted-key shape `serde_json::Value` gives it.
+/// Kept to one small value at a time so a large filtered report never holds
+/// every serialized function at once.
+struct SortedValue<'a, T: ?Sized>(&'a T);
+
+impl<T: Serialize + ?Sized> Serialize for SortedValue<'_, T> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error> {
+        serde_json::to_value(self.0)
+            .map_err(S::Error::custom)?
+            .serialize(serializer)
+    }
+}
+
+/// Serialize a slice of small objects sorted, one element at a time.
+struct SortedSeq<'a, T>(&'a [T]);
+
+impl<T: Serialize> Serialize for SortedSeq<'_, T> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error> {
+        let mut seq = serializer.serialize_seq(Some(self.0.len()))?;
+        for item in self.0 {
+            seq.serialize_element(&SortedValue(item))?;
+        }
+        seq.end()
+    }
+}
+
+/// Stream only failing callables into a JSON array.
+struct FilteredFunctions<'a>(&'a Report);
+
+impl Serialize for FilteredFunctions<'_> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error> {
+        let mut seq = serializer.serialize_seq(None)?;
+        for item in self.0.listed(true) {
+            seq.serialize_element(&SortedValue(item))?;
+        }
+        seq.end()
+    }
+}
+
+/// A report with only failing callables. Its fields follow the lexical key
+/// order of the previous `serde_json::to_value(report)` filtered rendering.
+struct FilteredReport<'a>(&'a Report);
+
+impl Serialize for FilteredReport<'_> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error> {
+        let report = self.0;
+        let mut map = serializer.serialize_map(None)?;
+        if let Some(baseline) = &report.baseline {
+            map.serialize_entry("baseline", &SortedValue(baseline))?;
+        }
+        map.serialize_entry("coverage_complete", &report.coverage_complete)?;
+        if report.coverage_excluded != 0 {
+            map.serialize_entry("coverage_excluded", &report.coverage_excluded)?;
+        }
+        map.serialize_entry("failed", &report.failed)?;
+        map.serialize_entry("files_scanned", &report.files_scanned)?;
+        map.serialize_entry("functions", &FilteredFunctions(report))?;
+        if !report.partial.is_empty() {
+            map.serialize_entry("partial_files", &SortedSeq(&report.partial))?;
+        }
+        if !report.skipped.is_empty() {
+            map.serialize_entry("skipped_files", &SortedSeq(&report.skipped))?;
+        }
+        map.serialize_entry("threshold", &report.threshold)?;
+        map.serialize_entry("version", &report.version)?;
+        map.end()
+    }
+}
+
+/// Render the JSON report, filtering failing callables as they are streamed.
+pub(crate) fn render_json(report: &Report, failing_only: bool) -> crate::Result<String> {
+    let mut output = if failing_only {
+        serde_json::to_string_pretty(&FilteredReport(report))
+    } else {
+        serde_json::to_string_pretty(report)
+    }
+    .kind(ErrorKind::Render)?;
+    output.push('\n');
+    Ok(output)
 }
 impl Report {
     /// Iterate over the callables to display, optionally keeping only scores above the threshold.
@@ -348,5 +433,67 @@ mod tests {
             text.ends_with("showing 1 of 2 callables (1 above threshold 6)\n"),
             "{text}"
         );
+    }
+
+    fn sample_report(threshold: f64) -> Report {
+        let mut passing = item("Passing", 2.0);
+        passing.coverage = Some(0.5);
+        passing.unevidenced_lines = vec![3, 7];
+        passing.baseline = Some(BaselineState::Unchanged);
+        passing.baseline_crap = Some(1.5);
+        let mut failing = item("Failing", 12.0);
+        failing.baseline = Some(BaselineState::Worse);
+        failing.baseline_crap = Some(10.0);
+        Report {
+            version: 1,
+            threshold,
+            files_scanned: 3,
+            skipped: vec![SkippedFile {
+                path: "skip.cs".into(),
+                message: "syntax error".into(),
+            }],
+            partial: vec![PartialFile {
+                path: "partial.cs".into(),
+                message: "syntax error".into(),
+                unscored: 2,
+            }],
+            coverage_excluded: 2,
+            coverage_complete: false,
+            functions: vec![passing, item("Equal", 6.0), failing],
+            failed: true,
+            baseline: Some(BaselineSummary {
+                new: 1,
+                worse: 2,
+                unchanged: 3,
+                improved: 4,
+                resolved: 5,
+            }),
+        }
+    }
+
+    #[test]
+    fn filtered_json_matches_sorted_value_render_for_every_threshold() {
+        // The previous implementation converted the whole report to a
+        // serde_json::Value, filtered its functions and pretty-printed it.
+        // Every object key in that output is sorted and every optional field
+        // follows the report's normal omission rules.
+        let reference = |report: &Report| {
+            let mut value = serde_json::to_value(report).unwrap();
+            value["functions"].as_array_mut().unwrap().retain(|item| {
+                item["crap"]
+                    .as_f64()
+                    .is_some_and(|score| score > report.threshold)
+            });
+            let mut out = serde_json::to_string_pretty(&value).unwrap();
+            out.push('\n');
+            out
+        };
+        // No violations, a subset, and all violations, including equality.
+        for threshold in [0.0, 6.0, 12.0, 100.0] {
+            let report = sample_report(threshold);
+            assert_eq!(render_json(&report, true).unwrap(), reference(&report));
+            let unfiltered = serde_json::to_string_pretty(&report).unwrap() + "\n";
+            assert_eq!(render_json(&report, false).unwrap(), unfiltered);
+        }
     }
 }
