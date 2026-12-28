@@ -79,8 +79,28 @@ pub fn check_destinations(
     // directory links while looking for aliases.
     for entry in crate::selection::walk(root) {
         let entry = entry.kind(ErrorKind::Io)?;
-        if is_csharp_path(entry.path()) && entry.path().is_file() {
-            reject(entry.path(), "C# source")?;
+        let path = entry.path();
+        if !is_csharp_path(path) {
+            continue;
+        }
+        #[cfg(unix)]
+        {
+            use walkdir::os::unix::DirEntryExt;
+            // A directory entry carries a regular file's inode without another
+            // syscall. Only open a path when its inode can match a destination.
+            // Symlinks carry their own inode and may point at a destination, so
+            // they always go through the full identity check below.
+            if !entry.file_type().is_symlink()
+                && entry.ino() != 0
+                && existing
+                    .iter()
+                    .all(|(_, _, handle)| handle.ino() != 0 && handle.ino() != entry.ino())
+            {
+                continue;
+            }
+        }
+        if path.is_file() {
+            reject(path, "C# source")?;
         }
     }
     Ok(())

@@ -383,6 +383,26 @@ fn cli_preserves_coverage_and_unselected_source_aliases() {
     assert_eq!(fs::read_to_string(&ignored).unwrap(), source);
 }
 
+#[cfg(unix)]
+#[test]
+fn existing_report_rejects_csharp_symlink_alias() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::write(root.join("a.cs"), "class C { int F() => 1; }").unwrap();
+    let result = scan(&options(root)).unwrap();
+    let output = root.join("report.json");
+    fs::write(&output, "old").unwrap();
+    let linked = root.join("alias.cs");
+    std::os::unix::fs::symlink(&output, &linked).unwrap();
+    let error = write_report(&result, "report", &output).expect_err("symlink alias must fail");
+    assert_eq!(error.kind(), ErrorKind::Output);
+    assert!(error.to_string().contains("aliases C# source"), "{error}");
+    assert_eq!(fs::read_to_string(&output).unwrap(), "old");
+    fs::remove_file(&linked).unwrap();
+    write_report(&result, "report", &output).unwrap();
+    assert_eq!(fs::read_to_string(&output).unwrap(), "report");
+}
+
 #[test]
 fn publication_protects_scan_inputs_after_changing_working_directory() {
     const CHILD: &str = "DOTNET_CRAP_PUBLICATION_CWD_TEST_CHILD";
