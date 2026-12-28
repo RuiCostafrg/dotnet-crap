@@ -29,6 +29,11 @@ use tree_sitter::{Node, Point, Tree, TreeCursor};
 /// nested branches, exceeds it.
 const MAX_TREES: usize = 64;
 
+/// Most bytes of text parsed for one file when it takes more than one text. The
+/// trees are held together and can take over 80 times the memory of their text.
+/// Up to 256 KiB, [`MAX_TREES`] is reached first.
+const MAX_TEXT_BYTES: usize = 16 * 1024 * 1024;
+
 /// Deepest nesting of `#if` groups that is joined.
 const MAX_DEPTH: usize = 128;
 
@@ -225,7 +230,9 @@ impl Variants {
             if moves.is_empty() || failed {
                 return all;
             }
-            let next = (all.trees.len() < MAX_TREES)
+            let texts = all.trees.len() + 1;
+            let fits = texts <= MAX_TREES && texts.saturating_mul(text.len()) <= MAX_TEXT_BYTES;
+            let next = fits
                 .then(|| {
                     text = advance(&text, &moves);
                     parse(&text)

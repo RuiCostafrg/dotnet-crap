@@ -7,7 +7,7 @@ use crate::report::{BaselineState, BaselineSummary};
 use crate::Item;
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::{HashMap, VecDeque},
+    collections::{HashMap, HashSet, VecDeque},
     hash::Hash,
     path::Path,
 };
@@ -203,6 +203,86 @@ fn unique_pairs<K: Hash + Eq>(
     pairs
 }
 
+/// The entry's `file` after `moves`, `(old, new)` by exact match.
+fn moved_file<'a>(entry: &'a Entry, moves: &'a [(String, String)]) -> &'a str {
+    let file = entry.file.as_str();
+    moves
+        .iter()
+        .find(|(old, _)| old == file)
+        .map_or(file, |(_, new)| new.as_str())
+}
+
+/// A baseline's entries by the file they are compared in.
+pub(crate) struct ByFile<'a> {
+    entries: &'a [Entry],
+    files: HashMap<&'a str, Vec<usize>>,
+}
+
+impl<'a> ByFile<'a> {
+    pub(crate) fn new(entries: &'a [Entry], moves: &'a [(String, String)]) -> Self {
+        let mut files: HashMap<&str, Vec<usize>> = HashMap::new();
+        for (e, entry) in entries.iter().enumerate() {
+            files.entry(moved_file(entry, moves)).or_default().push(e);
+        }
+        Self { entries, files }
+    }
+
+    /// Entries of `file` whose callable `source` can still declare: every name
+    /// in the entry's scope and signature is a word of the text.
+    pub(crate) fn still_named(&self, file: &str, source: &str) -> Vec<usize> {
+        let Some(entries) = self.files.get(file) else {
+            return Vec::new();
+        };
+        let present: HashSet<&str> = words(source).collect();
+        entries
+            .iter()
+            .copied()
+            .filter(|&e| {
+                let entry = &self.entries[e];
+                words(&entry.scope)
+                    .chain(words(&entry.signature))
+                    .all(|word| is_made_up(word) || present.contains(word))
+            })
+            .collect()
+    }
+
+    /// Drop from `candidates` the entries whose identity is one of `items`,
+    /// which were all scored in the entries' file.
+    pub(crate) fn without_scored(&self, mut candidates: Vec<usize>, items: &[Item]) -> Vec<usize> {
+        if candidates.is_empty() {
+            return candidates;
+        }
+        let scored: HashSet<_> = items
+            .iter()
+            .map(|i| (&i.kind, &i.scope, &i.signature, i.occurrence))
+            .collect();
+        candidates.retain(|&e| {
+            let entry = &self.entries[e];
+            !scored.contains(&(
+                &entry.kind,
+                &entry.scope,
+                &entry.signature,
+                entry.occurrence,
+            ))
+        });
+        candidates
+    }
+}
+
+/// The runs of letters, digits and `_` in `text`.
+fn words(text: &str) -> impl Iterator<Item = &str> {
+    text.split(|c: char| !c.is_alphanumeric() && c != '_')
+        .filter(|word| !word.is_empty())
+}
+
+/// Whether a word of a scope or signature need not be in the source: a generic
+/// arity, or the node kind that names a callable without a name of its own.
+fn is_made_up(word: &str) -> bool {
+    word.starts_with(|c: char| c.is_ascii_digit())
+        || word.ends_with("_expression")
+        || word.ends_with("_declaration")
+}
+
 /// Compare the failing callables among `items` with a baseline's `entries`.
 ///
 /// `moves` rewrites the `file` of entries, `(old, new)` by exact match, before
@@ -222,13 +302,7 @@ pub fn compare(
     threshold: f64,
     moves: &[(String, String)],
 ) -> Comparison {
-    let file_of = |e: usize| {
-        let file = entries[e].file.as_str();
-        moves
-            .iter()
-            .find(|(old, _)| old == file)
-            .map_or(file, |(_, new)| new.as_str())
-    };
+    let file_of = |e: usize| moved_file(&entries[e], moves);
     let failing: Vec<usize> = (0..items.len())
         .filter(|&i| items[i].crap > threshold)
         .collect();
@@ -794,5 +868,19 @@ mod tests {
             assert_eq!(error.kind(), ErrorKind::InvalidInput, "{bad:?}");
             assert!(error.to_string().contains("expected OLD=NEW"), "{bad:?}");
         }
+    }
+
+    #[test]
+    fn names_a_scan_makes_up_need_not_be_in_the_source() {
+        for word in ["2", "lambda_expression", "accessor_declaration"] {
+            assert!(is_made_up(word), "{word}");
+        }
+        for word in ["Read", "_2", "expression"] {
+            assert!(!is_made_up(word), "{word}");
+        }
+        assert_eq!(
+            words("N.A`2.Read(int, List<é_1>)").collect::<Vec<_>>(),
+            ["N", "A", "2", "Read", "int", "List", "é_1"]
+        );
     }
 }

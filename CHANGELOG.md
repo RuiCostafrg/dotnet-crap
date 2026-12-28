@@ -1,5 +1,24 @@
 # Changelog
 
+## Unreleased
+
+### Behavior changes to check before you upgrade
+
+- **A large file with many `#if` branches now uses less memory and can be scored
+  differently.** When its size times the number of branches in its longest chain
+  is over 16 MiB, it is scored through the `--define` fallback, which reads one
+  branch of each group, as a file with over 64 branches already was. A dense
+  1 MB file with 16 branches took 1.3 GiB, and each further branch added more. Files up to 256 KiB are not
+  affected. See [limits](docs/PREPROCESSOR.md#limits).
+
+### Fixes
+
+- A baseline entry for a callable in an `#if` branch that the scan did not score
+  no longer counts as `resolved`, nor appears as `absent` in SARIF. This happened
+  in a file that parses only with its `#if` groups resolved, when the baseline was
+  written with other `--define` symbols. Exit codes do not change. See
+  [baselines](docs/BASELINES.md).
+
 ## [2.7.0](https://github.com/RuiCostafrg/dotnet-crap/releases/tag/v2.7.0)
 
 ### Behavior changes to check before you upgrade

@@ -160,8 +160,8 @@ fn dom_elements(dom: &roxmltree::Document<'_>) -> Elements {
 fn streamed_elements(text: &str) -> Elements {
     struct Collect(Elements);
     impl<'a> xml::Events<'a> for Collect {
-        type Error = xml::Malformed;
-        fn token(&mut self, token: xml::Token<'a>) -> Result<(), xml::Malformed> {
+        type Error = xml::XmlError;
+        fn token(&mut self, token: xml::Token<'a>) -> Result<(), xml::XmlError> {
             match token {
                 xml::Token::ElementStart(_, local) => self.0.push((local.to_owned(), Vec::new())),
                 xml::Token::Attribute(prefix, local, raw)
@@ -727,10 +727,20 @@ fn hostile_inputs_fail_identically() {
     }
 }
 
-/// The node limit is reached at exactly the same document size.
+/// Compare the node limit and its priority relative to malformed input.
 #[test]
 fn node_limit_is_reached_identically() {
     let texts = [
+        "<a><b><c><d/></c></b></a>",
+        "<a><b><c/></wrong></a>",
+        "<a><b/><c/ >",
+        "<a><b/><p:c/></a>",
+        "<a><b/><c p:x='1'/></a>",
+        "<a><b/><c xmlns:xml='invalid'/></a>",
+        "<a xmlns:p='u' xmlns:q='u'><b/><c p:x='1' q:x='2'/></a>",
+        "<a><b/>text &unknown;</a>",
+        "<a><b/><!--bad--comment--></a>",
+        "<a><![CDATA[]]>&amp;<!--c--><?pi?>text</a>",
         "<coverage><a/>t<!--c-->t<?p?><![CDATA[x]]>t<b>u<![CDATA[]]></b></coverage>",
         "<!--a--><?b?><coverage>x<![CDATA[y]]>z</coverage><!--c-->",
         "<coverage><packages><package><classes><class filename='src/A.cs'><lines><line number='1' hits='1'/></lines></class></classes></package></packages></coverage>",

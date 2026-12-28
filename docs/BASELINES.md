@@ -49,6 +49,13 @@ tree (explicit paths, `--exclude`, `--changed-since`), entries for the files it
 left out are out of scope and are neither counted nor reported as absent in SARIF.
 Entries for callables that `--skip-coverage-excluded` leaves out do become
 `resolved`, because their file was scanned.
+
+A file that parses only with its `#if` groups resolved is scored for
+[one branch per group](PREPROCESSOR.md), the one `--define` selects. An entry
+for a callable in a branch that was left out is out of scope too. To tell it from
+a deleted callable, the scan checks whether the file still contains every name in
+the entry's scope and signature. An entry in such a file can therefore stay
+uncounted after its callable is deleted, when those names are still used there.
 `--write-baseline` cannot be combined with `--changed-since`, because a baseline
 records the whole selection.
 
