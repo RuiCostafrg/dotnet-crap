@@ -19,7 +19,7 @@ mod differential_tests;
 mod dom_oracle;
 mod xml;
 
-use self::xml::{End, Events, Index, Level, Malformed, Role, Token};
+use self::xml::{End, Events, Index, Level, Role, Token, XmlError};
 use crate::error::{fail, Error, ErrorKind, OptionExt, Result, ResultExt};
 use std::{
     borrow::Cow,
@@ -167,8 +167,7 @@ fn import_xml(
 /// Reject unsafe declarations, then accept only XML that roxmltree accepts with
 /// DTD processing disabled and at most `nodes_limit` nodes.
 ///
-/// A rejected report is parsed again by roxmltree solely to render its
-/// diagnostic, so messages keep their wording and positions.
+/// The node limit is the only rejection from the checker with a known diagnostic.
 fn check_document(text: &str, nodes_limit: u32) -> Result<Index<'_>> {
     let [doctype, entity, stylesheet] =
         contains_ascii_ci(text, ["<!doctype", "<!entity", "<?xml-stylesheet"]);
@@ -190,12 +189,18 @@ fn check_document(text: &str, nodes_limit: u32) -> Result<Index<'_>> {
             "Cobertura report contains a forbidden external XML stylesheet"
         );
     }
-    xml::check(text, nodes_limit).map_err(|Malformed| malformed_xml(text, nodes_limit))
+    xml::check(text, nodes_limit).map_err(|error| {
+        let message = match error {
+            XmlError::NodesLimitReached => roxmltree::Error::NodesLimitReached.to_string(),
+            XmlError::Malformed => malformed_xml(text, nodes_limit),
+        };
+        Error::new(ErrorKind::Cobertura, format!("malformed XML: {message}"))
+    })
 }
 
 /// Render roxmltree's diagnostic for a report the streaming reader rejected.
 #[cold]
-fn malformed_xml(text: &str, nodes_limit: u32) -> Error {
+fn malformed_xml(text: &str, nodes_limit: u32) -> String {
     // Keep every field explicit: `..Default::default()` would drop the node
     // limit, and no entity resolver preserves the no-external-entity contract.
     let options = roxmltree::ParsingOptions {
@@ -203,16 +208,15 @@ fn malformed_xml(text: &str, nodes_limit: u32) -> Error {
         allow_dtd: false,
         entity_resolver: None,
     };
-    let message = match roxmltree::Document::parse_with_options(text, options) {
+    match roxmltree::Document::parse_with_options(text, options) {
         Err(error) => error.to_string(),
         Ok(_) => "the streaming reader rejected a report roxmltree accepts".to_owned(),
-    };
-    Error::new(ErrorKind::Cobertura, format!("malformed XML: {message}"))
+    }
 }
 
-impl From<Malformed> for Error {
+impl From<XmlError> for Error {
     /// Only reachable if the second pass disagrees with the first.
-    fn from(_: Malformed) -> Self {
+    fn from(_: XmlError) -> Self {
         Error::new(ErrorKind::Cobertura, "malformed XML")
     }
 }
@@ -762,7 +766,10 @@ mod resource_tests {
     #[test]
     fn node_limit_rejects_excess_nodes_without_requiring_a_large_allocation() {
         let text = "<coverage><a/></coverage>";
-        assert!(super::check_document(text, 2).is_err());
+        assert_eq!(
+            super::xml::check(text, 2).unwrap_err(),
+            super::XmlError::NodesLimitReached
+        );
         assert!(super::check_document(text, 3).is_ok());
     }
 }
