@@ -253,19 +253,10 @@ impl ScanResult {
                 failing_only,
             )?,
             ReportFormat::Json if failing_only => {
-                let mut filtered = serde_json::to_value(report).kind(ErrorKind::Render)?;
-                filtered["functions"]
-                    .as_array_mut()
-                    .expect("report functions serialize as an array")
-                    .retain(|item| {
-                        item["crap"]
-                            .as_f64()
-                            .is_some_and(|score| score > report.threshold)
-                    });
-                format!(
-                    "{}\n",
-                    serde_json::to_string_pretty(&filtered).kind(ErrorKind::Render)?
-                )
+                let mut json = serde_json::to_string_pretty(&filtered_json::Filtered(report))
+                    .kind(ErrorKind::Render)?;
+                json.push('\n');
+                json
             }
             ReportFormat::Json => format!(
                 "{}\n",
@@ -301,6 +292,7 @@ pub mod collector;
 pub mod config;
 /// Typed library errors.
 pub mod error;
+mod filtered_json;
 pub mod output;
 mod sarif;
 pub use error::{Error, ErrorKind, Result};
@@ -890,6 +882,53 @@ mod tests {
 
     fn json(result: &ScanResult) -> String {
         result.render(ReportFormat::Json).unwrap()
+    }
+
+    #[test]
+    fn filtered_json_matches_sorted_report_bytes() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("C.cs"), class_with("C", 3)).unwrap();
+        let mut result = scan(&options(dir.path(), 1)).unwrap();
+        let check = |result: &ScanResult| {
+            let report = result.report();
+            let mut expected = serde_json::to_value(report).unwrap();
+            expected["functions"]
+                .as_array_mut()
+                .unwrap()
+                .retain(|item| item["crap"].as_f64().unwrap() > report.threshold);
+            assert_eq!(
+                result.render_filtered(ReportFormat::Json, true).unwrap(),
+                format!("{}\n", serde_json::to_string_pretty(&expected).unwrap())
+            );
+        };
+        check(&result);
+        result.report.threshold = 0.0;
+        check(&result);
+
+        let report = &mut result.report;
+        report.threshold = report.functions[1].crap;
+        report.functions[0].crap += 1.25;
+        report.functions[2].crap += 2.0;
+        report.functions[0].coverage = Some(0.5);
+        report.functions[0].unevidenced_lines = vec![3, 5];
+        report.functions[0].baseline = Some(BaselineState::Worse);
+        report.baseline = Some(BaselineSummary {
+            worse: 1,
+            new: 1,
+            ..Default::default()
+        });
+        report.coverage_excluded = 2;
+        report.failed = true;
+        report.skipped.push(SkippedFile {
+            path: "S.cs".into(),
+            message: "bad \"token\"".into(),
+        });
+        report.partial.push(PartialFile {
+            path: "P.cs".into(),
+            message: "bad\nline".into(),
+            unscored: 1,
+        });
+        check(&result);
     }
 
     #[test]
