@@ -410,9 +410,10 @@ fn scan_impl(
         })
         .collect::<Result<Vec<_>>>()?;
     let kinds = analysis::KindTable::new(&tree_sitter_c_sharp::LANGUAGE.into());
+    let moves = baseline::Moves::new(&args.baseline_moves);
     let by_file = baseline
         .as_ref()
-        .map(|b| baseline::ByFile::new(&b.entries, &args.baseline_moves));
+        .map(|b| baseline::ByFile::new(&b.entries, &moves));
     let context = FileContext {
         baseline: by_file.as_ref(),
         root: &root,
@@ -460,12 +461,8 @@ fn scan_impl(
     let mut summary = None;
     let mut resolved = Vec::new();
     if let Some(baseline) = &baseline {
-        let mut comparison = baseline::compare(
-            &baseline.entries,
-            &items,
-            args.threshold,
-            &args.baseline_moves,
-        );
+        let mut comparison =
+            baseline::compare_indexed(&baseline.entries, &items, args.threshold, &moves);
         // An unmatched entry is resolved only when its file was scanned or
         // no longer exists; entries for files outside this scan's selection
         // (other paths, excluded or unchanged files) are out of scope, and so

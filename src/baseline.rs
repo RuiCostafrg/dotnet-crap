@@ -203,13 +203,25 @@ fn unique_pairs<K: Hash + Eq>(
     pairs
 }
 
-/// The entry's `file` after `moves`, `(old, new)` by exact match.
-fn moved_file<'a>(entry: &'a Entry, moves: &'a [(String, String)]) -> &'a str {
-    let file = entry.file.as_str();
-    moves
-        .iter()
-        .find(|(old, _)| old == file)
-        .map_or(file, |(_, new)| new.as_str())
+/// Exact, single-step file rewrites shared by scanning and comparison.
+pub(crate) struct Moves<'a>(HashMap<&'a str, &'a str>);
+
+impl<'a> Moves<'a> {
+    pub(crate) fn new(moves: &'a [(String, String)]) -> Self {
+        let mut files = HashMap::with_capacity(moves.len());
+        for (old, new) in moves {
+            files.entry(old.as_str()).or_insert(new.as_str());
+        }
+        Self(files)
+    }
+
+    fn file(&self, entry: &'a Entry) -> &'a str {
+        let file = entry.file.as_str();
+        if self.0.is_empty() {
+            return file;
+        }
+        self.0.get(file).copied().unwrap_or(file)
+    }
 }
 
 /// A baseline's entries by the file they are compared in.
@@ -219,10 +231,10 @@ pub(crate) struct ByFile<'a> {
 }
 
 impl<'a> ByFile<'a> {
-    pub(crate) fn new(entries: &'a [Entry], moves: &'a [(String, String)]) -> Self {
+    pub(crate) fn new(entries: &'a [Entry], moves: &Moves<'a>) -> Self {
         let mut files: HashMap<&str, Vec<usize>> = HashMap::new();
         for (e, entry) in entries.iter().enumerate() {
-            files.entry(moved_file(entry, moves)).or_default().push(e);
+            files.entry(moves.file(entry)).or_default().push(e);
         }
         Self { entries, files }
     }
@@ -286,7 +298,8 @@ fn is_made_up(word: &str) -> bool {
 /// Compare the failing callables among `items` with a baseline's `entries`.
 ///
 /// `moves` rewrites the `file` of entries, `(old, new)` by exact match, before
-/// matching. Each step below considers only entries and items still unmatched:
+/// matching. Only the first matching rule applies, once. Each step below
+/// considers only entries and items still unmatched:
 ///
 /// 1. the same file, kind, scope, signature and occurrence;
 /// 2. the same fingerprint and kind, when no other unmatched entry or item has
@@ -302,7 +315,15 @@ pub fn compare(
     threshold: f64,
     moves: &[(String, String)],
 ) -> Comparison {
-    let file_of = |e: usize| moved_file(&entries[e], moves);
+    compare_indexed(entries, items, threshold, &Moves::new(moves))
+}
+
+pub(crate) fn compare_indexed(
+    entries: &[Entry],
+    items: &[Item],
+    threshold: f64,
+    moves: &Moves<'_>,
+) -> Comparison {
     let failing: Vec<usize> = (0..items.len())
         .filter(|&i| items[i].crap > threshold)
         .collect();
@@ -314,7 +335,7 @@ pub fn compare(
     for (e, entry) in entries.iter().enumerate() {
         by_identity
             .entry((
-                file_of(e),
+                moves.file(entry),
                 &entry.kind,
                 &entry.scope,
                 &entry.signature,
@@ -636,7 +657,17 @@ mod tests {
         // Two same-key entries make identity and fingerprint ambiguous, so only
         // the move can pair them.
         let twin = item("Twin.cs", "N.A", "M(int)", 0, "fa", 12.0);
-        let moves = [("Old.cs".to_owned(), "New.cs".to_owned())];
+        // The first exact match wins, and its destination is never rewritten.
+        let moves = [
+            ("old.cs".to_owned(), "Wrong.cs".to_owned()),
+            ("Old.cs".to_owned(), "New.cs".to_owned()),
+            ("Old.cs".to_owned(), "Wrong.cs".to_owned()),
+            ("New.cs".to_owned(), "Wrong.cs".to_owned()),
+        ];
+        let entries = [entry(&a), entry(&twin)];
+        let by_file = ByFile::new(&entries, &Moves::new(&moves));
+        assert_eq!(by_file.still_named("New.cs", "N A M int"), [0]);
+        assert_eq!(by_file.still_named("Twin.cs", "N A M int"), [1]);
         let c = compare(
             &[entry(&a), entry(&twin)],
             std::slice::from_ref(&now),
