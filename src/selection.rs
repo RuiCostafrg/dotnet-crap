@@ -8,6 +8,7 @@ use ignore::{
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
+    rc::Rc,
 };
 use walkdir::WalkDir;
 
@@ -90,47 +91,77 @@ fn is_source_name(path: &Path) -> bool {
 
 /// The ignore rules one directory adds for everything below it.
 struct Rules {
-    ignore: Gitignore,
-    gitignore: Gitignore,
+    ignore: Rc<Gitignore>,
+    gitignore: Rc<Gitignore>,
+}
+
+/// Read one ancestor file for a batch of named siblings. Lift a line for
+/// every sibling if it excludes a shared ancestor, otherwise test each name.
+/// Drop the individual matcher before compiling the next line.
+fn sibling_rules<'a>(
+    dir: &'a Path,
+    name: &str,
+    siblings: &[&Path],
+) -> impl Iterator<Item = Rc<Gitignore>> + 'a {
+    // Links are followed, as in the ordinary walk. A FIFO would block.
+    let path = dir.join(name);
+    let text = if path.is_file() {
+        std::fs::read(path).unwrap_or_default()
+    } else {
+        Vec::new()
+    };
+    let text = text.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&text);
+    let mut lines = Vec::new();
+    let mut lifted = vec![Vec::new(); siblings.len()];
+    for line in text.split(|&byte| byte == b'\n') {
+        let line = line.strip_suffix(b"\r").unwrap_or(line);
+        let Ok(line) = std::str::from_utf8(line) else {
+            continue;
+        };
+        let mut alone = GitignoreBuilder::new(dir);
+        let rule = alone.add_line(None, line).ok().and_then(|b| b.build().ok());
+        if let Some(rule) = rule.filter(|_| siblings[0] != dir) {
+            let mut between = siblings[0].ancestors().skip(1).take_while(|p| *p != dir);
+            if between.any(|p| rule.matched(p, true).is_ignore()) {
+                continue;
+            }
+            for (named, indices) in siblings.iter().zip(&mut lifted) {
+                if rule.matched(named, true).is_ignore() {
+                    indices.push(lines.len());
+                }
+            }
+        }
+        lines.push(line.to_owned());
+    }
+
+    // Keep only the previous combined matcher. A rule lifted for one
+    // sibling may still exclude a nested directory under the next.
+    let mut last = None;
+    lifted.into_iter().map(move |indices| {
+        if let Some((previous, rules)) = &last {
+            if previous == &indices {
+                return Rc::clone(rules);
+            }
+        }
+        let mut rules = GitignoreBuilder::new(dir);
+        let mut skip = indices.iter().copied().peekable();
+        for (i, line) in lines.iter().enumerate() {
+            if skip.next_if_eq(&i).is_none() {
+                // An invalid line adds no rule.
+                let _ = rules.add_line(None, line);
+            }
+        }
+        let rules = Rc::new(rules.build().unwrap_or_else(|_| Gitignore::empty()));
+        last = Some((indices, Rc::clone(&rules)));
+        rules
+    })
 }
 
 impl Rules {
-    /// Read the ignore files of `dir`, leaving out every rule that excludes
-    /// `named` or a directory between it and `dir`. Lines that are not valid
-    /// rules are skipped, as the ordinary walk does.
-    fn read(dir: &Path, named: &Path) -> Self {
-        let between: Vec<&Path> = named.ancestors().take_while(|p| *p != dir).collect();
-        let compile = |name: &str| {
-            // Links are followed, as in the ordinary walk. A FIFO would block.
-            let path = dir.join(name);
-            let text = if path.is_file() {
-                std::fs::read(path).unwrap_or_default()
-            } else {
-                Vec::new()
-            };
-            let text = text.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&text);
-            let mut rules = GitignoreBuilder::new(dir);
-            for line in text.split(|&byte| byte == b'\n') {
-                let line = line.strip_suffix(b"\r").unwrap_or(line);
-                let Ok(line) = std::str::from_utf8(line) else {
-                    continue;
-                };
-                let mut alone = GitignoreBuilder::new(dir);
-                let excludes_named = alone.add_line(None, line).is_ok()
-                    && alone.build().is_ok_and(|rule| {
-                        between.iter().any(|p| rule.matched(p, true).is_ignore())
-                    });
-                if !excludes_named {
-                    // An invalid line adds no rule.
-                    let _ = rules.add_line(None, line);
-                }
-            }
-            rules.build().unwrap_or_else(|_| Gitignore::empty())
-        };
-        Self {
-            ignore: compile(".ignore"),
-            gitignore: compile(".gitignore"),
-        }
+    fn read<'a>(dir: &'a Path, siblings: &[&Path]) -> impl Iterator<Item = Self> + 'a {
+        sibling_rules(dir, ".ignore", siblings)
+            .zip(sibling_rules(dir, ".gitignore", siblings))
+            .map(|(ignore, gitignore)| Self { ignore, gitignore })
     }
 }
 
@@ -150,20 +181,47 @@ fn is_ignored(levels: &[Rules], path: &Path, is_dir: bool) -> bool {
         .is_some_and(|found| found.is_ignore())
 }
 
-/// Visit the files below `named`, a directory that an ignore file excludes.
-/// The rules that exclude it are lifted, and all others from `root` down apply.
+/// Walk ignored siblings with their shared ancestors' rules. Bound the
+/// per-line list of sibling matches even for very large argument lists.
 fn walk_ignored(
     root: &Path,
-    named: &Path,
+    siblings: &[&Path],
     mut keep: impl FnMut(&Path) -> Result<()>,
 ) -> Result<()> {
-    let mut levels: Vec<Rules> = named
+    for batch in siblings.chunks(64) {
+        walk_batch(root, batch, &mut keep)?;
+    }
+    Ok(())
+}
+
+fn walk_batch(
+    root: &Path,
+    siblings: &[&Path],
+    mut keep: impl FnMut(&Path) -> Result<()>,
+) -> Result<()> {
+    let first = siblings[0];
+    let mut ancestors: Vec<_> = first
         .ancestors()
         .skip(1)
         .take_while(|p| p.starts_with(root))
-        .map(|p| Rules::read(p, named))
+        .map(|p| Rules::read(p, siblings))
         .collect();
-    levels.reverse();
+    ancestors.reverse();
+    for named in siblings {
+        let levels = ancestors
+            .iter_mut()
+            .map(|rules| rules.next().unwrap())
+            .collect();
+        walk_named(named, levels, &mut keep)?;
+    }
+    Ok(())
+}
+
+fn walk_named(
+    named: &Path,
+    mut levels: Vec<Rules>,
+    mut keep: impl FnMut(&Path) -> Result<()>,
+) -> Result<()> {
     let above = levels.len();
     let entries = walk(named).into_iter().filter_entry(|e| {
         // Entries come in pre-order, so the levels kept here are the ancestors'.
@@ -176,7 +234,7 @@ fn walk_ignored(
             return false;
         }
         if is_dir {
-            levels.push(Rules::read(e.path(), e.path()));
+            levels.push(Rules::read(e.path(), &[e.path()]).next().unwrap());
         }
         true
     });
@@ -289,17 +347,20 @@ fn select_siblings(
         }
     }
 
+    let ignored: Vec<_> = candidates
+        .iter()
+        .map(PathBuf::as_path)
+        .filter(|path| !reached.contains(*path))
+        .collect();
+    walk_ignored(root, &ignored, |file| {
+        if eligible(file) {
+            files.insert(file.to_owned());
+        }
+        Ok(())
+    })
+    .ok()?;
     let mut emptied = BTreeMap::new();
     for (path, candidate) in paths.iter().zip(candidates) {
-        if !reached.contains(&candidate) {
-            walk_ignored(root, &candidate, |file| {
-                if eligible(file) {
-                    files.insert(file.to_owned());
-                }
-                Ok(())
-            })
-            .ok()?;
-        }
         // Path ordering groups every descendant immediately after its directory.
         if !files
             .range(candidate.clone()..)
@@ -382,7 +443,7 @@ pub(crate) fn select(root: &Path, paths: &[PathBuf], filters: &Filters<'_>) -> R
             }
             if !reached {
                 // A named directory is walked even when it is ignored.
-                walk_ignored(root, &candidate, &mut keep)?;
+                walk_ignored(root, &[&candidate], &mut keep)?;
             }
             // Only for the note, so an entry that cannot be read is no error.
             if !paths.is_empty() && !found {
@@ -482,6 +543,37 @@ mod tests {
             let actual = select(&root, &paths, &filters).unwrap();
             assert_eq!(actual.files, expected.files);
             assert_eq!(actual.emptied, expected.emptied);
+        }
+    }
+
+    #[test]
+    fn ignored_siblings_lift_only_their_own_rules() {
+        let (_d, root) = tree(&[
+            "src/a/a/Keep.cs",
+            "src/b/a/Drop.cs",
+            "src/b/b/Keep.cs",
+            "src/c/a/Drop.cs",
+            "src/c/b/Drop.cs",
+            "src/c/Keep.cs",
+            "src/d/Keep.cs",
+        ]);
+        fs::write(
+            root.join(".gitignore"),
+            b"\xef\xbb\xbfsrc/\r\na/\n\xff\n[z-a\nKeep.cs\n",
+        )
+        .unwrap();
+        fs::write(root.join("src/.ignore"), "b/\n!Keep.cs\n").unwrap();
+        let expected = [
+            "src/a/a/Keep.cs",
+            "src/b/b/Keep.cs",
+            "src/c/Keep.cs",
+            "src/d/Keep.cs",
+        ];
+        for paths in [
+            ["src/a", "src/b", "src/c", "src/d"],
+            ["src/d", "src/c", "src/b", "src/a"],
+        ] {
+            assert_eq!(pick(&root, &paths, &ON), expected);
         }
     }
 
