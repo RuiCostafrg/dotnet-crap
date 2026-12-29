@@ -10,12 +10,12 @@ version without `v` and a full lowercase 40-character expected source SHA.
 There is no moving `latest` or candidate-artifact fallback.
 
 Once the GitHub release exists, set the version and full tagged commit SHA.
-The values below are for v2.7.0. Replace both with the release you are verifying,
+The values below are for v2.8.0. Replace both with the release you are verifying,
 then run `verify-release.yml`.
 
 ```sh
-release_version=2.7.0
-release_source_sha=ad42a9502d28e7e1acf2e28537bb0650e5e70fb5
+release_version=2.8.0
+release_source_sha=c82864614c86ed140a85c660128fe5ccf0e94322
 gh workflow run verify-release.yml --repo RuiCostafrg/dotnet-crap --ref main \
   -f version="$release_version" -f source-sha="$release_source_sha"
 ```
@@ -111,6 +111,28 @@ The main Python contract suite runs on PRs and includes these tests. Offline
 tests exercise input validation, provenance command restrictions and rejection,
 checksum tampering and installed-byte identity. They do not replace
 live verification of GitHub or the tap.
+
+## v2.8.0 verification
+
+Version 2.8.0 was built by release run
+[52375272014](https://github.com/RuiCostafrg/dotnet-crap/actions/runs/52375272014)
+(attempt 5, after macOS jobs were cancelled with zero steps before a runner was
+assigned), staged by `publish-nuget.yml` run
+[52397080728](https://github.com/RuiCostafrg/dotnet-crap/actions/runs/52397080728)
+from source `c82864614c86ed140a85c660128fe5ccf0e94322` and promoted by the owner.
+The Homebrew sync run
+[52397612076](https://github.com/RuiCostafrg/homebrew-tap/actions/runs/52397612076)
+was dispatched manually and opened the
+[formula update](https://github.com/RuiCostafrg/homebrew-tap/pull/61), which
+merged after its archive hashes matched the release assets and installation
+checks passed.
+
+Published verification run
+[52405588786](https://github.com/RuiCostafrg/dotnet-crap/actions/runs/52405588786)
+passed all 24 jobs on attempt 4. In the earlier attempts, only macOS arm64 jobs
+were missing, cancelled with zero steps before a runner was assigned: the MSTest
+Action check each time, and the Homebrew install and the `osx-arm64` NuGet.org
+package in attempt 1. No job that started failed.
 
 ## v2.7.0 verification
 
@@ -282,18 +304,18 @@ NuGet.org on all five tool RIDs, and the GitHub Action.
 ## Install the authenticated NuGet package locally
 
 To install the exact bytes built by the release workflow instead, download
-`dotnet-crap.2.7.0.nupkg` from the
-[v2.7.0 GitHub release](https://github.com/RuiCostafrg/dotnet-crap/releases/tag/v2.7.0)
-and save it as `./download/dotnet-crap.2.7.0.nupkg`. The commands below
+`dotnet-crap.2.8.0.nupkg` from the
+[v2.8.0 GitHub release](https://github.com/RuiCostafrg/dotnet-crap/releases/tag/v2.8.0)
+and save it as `./download/dotnet-crap.2.8.0.nupkg`. The commands below
 verify its provenance and install it with an empty cache and only that local feed.
 
 ```sh
 (
   set -e
-  gh attestation verify ./download/dotnet-crap.2.7.0.nupkg --repo RuiCostafrg/dotnet-crap \
-    --cert-identity https://github.com/RuiCostafrg/dotnet-crap/.github/workflows/release.yml@refs/tags/v2.7.0 \
-    --source-ref refs/tags/v2.7.0 \
-    --source-digest ad42a9502d28e7e1acf2e28537bb0650e5e70fb5
+  gh attestation verify ./download/dotnet-crap.2.8.0.nupkg --repo RuiCostafrg/dotnet-crap \
+    --cert-identity https://github.com/RuiCostafrg/dotnet-crap/.github/workflows/release.yml@refs/tags/v2.8.0 \
+    --source-ref refs/tags/v2.8.0 \
+    --source-digest c82864614c86ed140a85c660128fe5ccf0e94322
   tmp_dir=$(mktemp -d)
   trap 'rm -rf "$tmp_dir"' EXIT
   cat > "$tmp_dir/NuGet.Config" <<'EOF'
@@ -304,6 +326,6 @@ verify its provenance and install it with an empty cache and only that local fee
 </configuration>
 EOF
   NUGET_PACKAGES="$tmp_dir/packages" dotnet tool install --global dotnet-crap \
-    --version 2.7.0 --configfile "$tmp_dir/NuGet.Config" --add-source "$PWD/download"
+    --version 2.8.0 --configfile "$tmp_dir/NuGet.Config" --add-source "$PWD/download"
 )
 ```
