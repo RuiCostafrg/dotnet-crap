@@ -991,7 +991,13 @@ mod tests {
         let sequential = scan(&options(dir.path(), 1)).unwrap_err();
         assert_eq!(sequential.kind(), ErrorKind::Syntax);
         assert!(sequential.to_string().ends_with("b_slow_syntax.cs"));
-        for _ in 0..10 {
+        // Mutation runs repeat the whole suite for every mutant, so one round is enough there.
+        let rounds = if std::env::var_os("DOTNET_CRAP_MUTATION").is_some() {
+            1
+        } else {
+            10
+        };
+        for _ in 0..rounds {
             for jobs in 2..=8 {
                 let error = scan(&options(dir.path(), jobs)).unwrap_err();
                 assert_same_error(&sequential, &error, jobs);

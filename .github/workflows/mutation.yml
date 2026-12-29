@@ -18,14 +18,16 @@ jobs:
       # Shard count constant: exactly one entry per shard, 0-based for
       # cargo-mutants --shard k/N. The total is derived with strategy.job-total.
       matrix:
-        shard-index: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
+        shard-index: [0, 1, 2, 3, 4, 5]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
-      - run: cargo install cargo-mutants --version 27.1.0 --locked
-      - run: python3 scripts/mutation-gate.py --shard ${{ matrix.shard-index }}/${{ strategy.job-total }}
+      - uses: taiki-e/install-action@cb21635faa06ceaf680d847699fdb2eecaf38b39 # v2.91.6
+        with:
+          tool: cargo-mutants@27.1.0
+      - run: python3 scripts/mutation-gate.py --shard ${{ matrix.shard-index }}/${{ strategy.job-total }} --jobs 4
       - name: Preserve complete mutation evidence
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
