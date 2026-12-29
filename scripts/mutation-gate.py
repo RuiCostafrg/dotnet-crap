@@ -2,6 +2,7 @@
 """Run cargo-mutants in an invocation-private evidence directory, or aggregate sharded evidence."""
 import argparse
 import json
+import os
 import pathlib
 import shutil
 import subprocess
@@ -145,7 +146,7 @@ def record_full_inventory(runner, parent):
     (parent / FULL_LIST).write_text(listed.stdout)
 
 
-def run_gate(runner=subprocess.run, evidence_root=pathlib.Path("target/mutation-runs"), keep_runs=5, shard=None):
+def run_gate(runner=subprocess.run, evidence_root=pathlib.Path("target/mutation-runs"), keep_runs=5, shard=None, jobs=2):
     """Run cargo-mutants in private storage, validate its evidence, and enforce the quality threshold."""
     if keep_runs < 1:
         raise ValueError("keep_runs must be at least one")
@@ -156,8 +157,8 @@ def run_gate(runner=subprocess.run, evidence_root=pathlib.Path("target/mutation-
     print(f"evidence={out}", flush=True)
     if shard is not None:
         print(f"shard={shard[0]}/{shard[1]}", flush=True)
-    command = ["cargo", "mutants", "--output", str(parent), "--jobs", "2",
-               "--jobserver-tasks", "2", "--timeout", "120", "--build-timeout", "600", "-C", "--locked"]
+    command = ["cargo", "mutants", "--output", str(parent), "--profile", "mutants",
+               "--jobs", str(jobs), "--jobserver-tasks", str(jobs), "--timeout", "120", "--build-timeout", "600", "-C", "--locked"]
     if shard is not None:
         command += ["--shard", f"{shard[0]}/{shard[1]}"]
     finished = False
@@ -166,7 +167,8 @@ def run_gate(runner=subprocess.run, evidence_root=pathlib.Path("target/mutation-
         try:
             if shard is not None:
                 record_full_inventory(runner, parent)
-            result = runner(command, check=False)
+            # Tests that repeat a race many times do it once per mutant.
+            result = runner(command, check=False, env={**os.environ, "DOTNET_CRAP_MUTATION": "1"})
         except OSError:
             finished = True
             raise
@@ -218,6 +220,8 @@ def main():
     parser.add_argument("--shard", type=shard_value, metavar="K/N", default=None,
                         help="run only shard K of N of the inventory (0 <= K < N), record the full inventory, "
                              "and defer the score check to aggregate (run mode only)")
+    parser.add_argument("--jobs", type=int, default=2, choices=range(1, 9), metavar="N",
+                        help="mutants to test at the same time (default: 2; run mode only)")
     parser.add_argument("command", nargs="?", default="run", choices=("run", "aggregate"))
     parser.add_argument("evidence", nargs="*", metavar="DIR",
                         help="aggregate mode: one or more shard evidence directories, each a run-*/ parent")
@@ -230,7 +234,8 @@ def main():
         else:
             if args.evidence:
                 raise ValueError("run mode takes no evidence directories")
-            run_gate(keep_runs=5 if args.keep_runs is None else args.keep_runs, shard=args.shard)
+            run_gate(keep_runs=5 if args.keep_runs is None else args.keep_runs, shard=args.shard,
+                     jobs=args.jobs)
     except (OSError, ValueError, TypeError) as error:
         sys.exit(f"Mutation gate failed: {error}")
 

@@ -1,15 +1,20 @@
 # Mutation testing
 
-Install cargo-mutants 27.1.0 (`cargo install cargo-mutants --version 27.1.0 --locked`), then run `python3 scripts/mutation-gate.py`. The script runs the complete production inventory with two workers, a 120 second test timeout and a 600 second build timeout. It requires strictly more than 90% caught among caught + missed + timed out mutants. Unviable mutants are excluded; timeouts are not kills. Missing or incomplete output fails the gate. Each invocation writes to a unique `target/mutation-runs/run-*` directory, so concurrent runs cannot mix evidence. The complete invocation output is retained and uploaded by CI. Generated output is ignored by Git.
+Install cargo-mutants 27.1.0 (`cargo install cargo-mutants --version 27.1.0 --locked`), then run `python3 scripts/mutation-gate.py`. The script runs the complete production inventory with two workers (`--jobs N` changes that), a 120 second test timeout and a 600 second build timeout. It requires strictly more than 90% caught among caught + missed + timed out mutants. Unviable mutants are excluded; timeouts are not kills. Missing or incomplete output fails the gate. Each invocation writes to a unique `target/mutation-runs/run-*` directory, so concurrent runs cannot mix evidence. The complete invocation output is retained and uploaded by CI. Generated output is ignored by Git.
+
+The mutants are built with the `mutants` profile in `Cargo.toml`: the dev profile
+with optimized dependencies and without debug information. The gate also sets
+`DOTNET_CRAP_MUTATION=1`, which makes a test that repeats a race ten times run it
+once per mutant. Ordinary test runs still repeat it ten times.
 
 ## CI sharding
 
 The mutation workflow (.github/workflows/mutation.yml) splits the inventory across a
 matrix of shard jobs instead of one 90 minute job. The shard count is the single
-matrix constant in that workflow (currently 12); each `mutation-shard` job runs
-`python3 scripts/mutation-gate.py --shard k/N` (cargo-mutants' `--shard k/n`, so
+matrix constant in that workflow (currently 6); each `mutation-shard` job runs
+`python3 scripts/mutation-gate.py --shard k/N --jobs 4` (cargo-mutants' `--shard k/n`, so
 with the default slice sharding each shard owns one consecutive range of the
-inventory) with the same two workers and timeouts as before, and validates that
+inventory) with four workers and the same timeouts, and validates that
 its own shard's inventory is complete and disjoint. A shard never enforces the
 score: missed mutants are expected to cluster, and only the union score is the
 verdict. Each shard also records the complete unsharded inventory with `cargo
