@@ -199,9 +199,10 @@ class ShardRunTests(unittest.TestCase):
                 parent = Path(command[command.index("--output") + 1])
                 write_inventory(parent / "mutants.out", ["b"], {"caught": ["b"]})
                 return SimpleNamespace(returncode=0)
-            out = gate.run_gate(runner=runner, evidence_root=Path(tmp), keep_runs=1, shard=(1, 2))
+            out = gate.run_gate(runner=runner, evidence_root=Path(tmp), keep_runs=1, shard=(1, 2), jobs=4)
             self.assertEqual(commands[1][commands[1].index("--shard") + 1], "1/2")
             self.assertEqual(commands[0], ["cargo", "mutants", "--list", "--json"])
+            self.assertEqual(commands[1][commands[1].index("--jobs") + 1], "4")
             full = json.loads((out.parent / "full-mutants.json").read_text())
             self.assertEqual([mutant["name"] for mutant in full], ["a", "b", "c"])
             self.assertEqual(gate.read_inventory(out), (dict(caught=1, missed=0, timeout=0, unviable=0), 1))
@@ -321,11 +322,11 @@ class AggregateTests(unittest.TestCase):
         with mock.patch.object(gate, "run_gate") as run_gate_mock:
             with mock.patch("sys.argv", ["mutation-gate.py"]):
                 gate.main()
-            run_gate_mock.assert_called_once_with(keep_runs=5, shard=None)
+            run_gate_mock.assert_called_once_with(keep_runs=5, shard=None, jobs=2)
             run_gate_mock.reset_mock()
             with mock.patch("sys.argv", ["mutation-gate.py", "--shard", "1/4", "--keep-runs", "2"]):
                 gate.main()
-            run_gate_mock.assert_called_once_with(keep_runs=2, shard=(1, 4))
+            run_gate_mock.assert_called_once_with(keep_runs=2, shard=(1, 4), jobs=2)
         with mock.patch.object(gate, "aggregate_shards") as aggregate_mock:
             with mock.patch("sys.argv", ["mutation-gate.py", "aggregate", "a", "b"]):
                 gate.main()
