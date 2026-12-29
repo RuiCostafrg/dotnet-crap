@@ -31,6 +31,11 @@ then computes the score over the union and enforces the same strictly-greater-
 than-90% rule. A missing, cancelled or incomplete shard therefore fails the
 `mutation` check instead of silently reducing coverage.
 
+On pull requests, a `changes` job first lists the changed files. When all of them
+are ones that no Rust build or test reads (documentation, packaging, the Action,
+other workflows), the shards and `mutation` are skipped, which GitHub counts as a
+passed check. Any other file, a failed listing or a manual run starts every shard.
+
 ## Running shards locally
 
 Run each shard with the same shard count CI uses, for example

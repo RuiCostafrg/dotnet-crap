@@ -9,7 +9,42 @@ concurrency:
   group: mutation-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: true
 jobs:
+  # `mutation` is a required check, so the workflow always starts. The shards are
+  # skipped only when every changed file is one that no Rust build or test reads.
+  changes:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      relevant: ${{ steps.filter.outputs.relevant }}
+    steps:
+      - id: filter
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          relevant=true
+          if [[ -n "$PR" ]]; then
+            files=$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/files?per_page=100" \
+              --jq '.[] | .filename, (.previous_filename // empty)')
+            printf '%s\n' "$files"
+            unrelated='^(docs/.*|assets/.*|evaluation/.*|verification/.*|packaging/.*|action/.*|action\.yml|[^/]+\.md|LICENSE|\.github/.*)$'
+            # tests/schemas.rs reads the two documents named below.
+            # GitHub lists at most 3000 files, so a longer list always runs the shards.
+            if [[ -n "$files" && $(wc -l <<< "$files") -lt 3000 ]] \
+              && ! grep -qvE "$unrelated" <<< "$files" \
+              && ! grep -qxE '\.github/workflows/mutation\.yml|docs/(CONFIG|BASELINES)\.md' <<< "$files"; then
+              relevant=false
+            fi
+          fi
+          echo "relevant=$relevant" | tee -a "$GITHUB_OUTPUT"
+
   mutation-shard:
+    needs: changes
+    # Also runs when `changes` fails, so a detection error never skips the check.
+    if: ${{ !cancelled() && needs.changes.outputs.relevant != 'false' }}
     name: mutation-shard (${{ matrix.shard-index }} / ${{ strategy.job-total }})
     runs-on: ubuntu-26.04
     timeout-minutes: 90
@@ -37,8 +72,9 @@ jobs:
           if-no-files-found: warn
 
   mutation:
-    needs: mutation-shard
-    if: always()
+    needs: [changes, mutation-shard]
+    # A skipped job satisfies the required check. Cancelled or failed shards still fail it.
+    if: ${{ always() && needs.changes.outputs.relevant != 'false' }}
     runs-on: ubuntu-26.04
     timeout-minutes: 30
     steps:
