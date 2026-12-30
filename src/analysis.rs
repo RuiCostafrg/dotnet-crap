@@ -521,6 +521,13 @@ fn merge_ranges(ranges: Vec<(usize, usize)>) -> Vec<(usize, usize)> {
     merged
 }
 
+/// In the disjoint output of `merge_ranges`, only the first range ending
+/// at or after this line can contain it. Queries may arrive in any order.
+fn in_merged_ranges(ranges: &[(usize, usize)], line: usize) -> bool {
+    let i = ranges.partition_point(|&(_, end)| end < line);
+    ranges.get(i).is_some_and(|&(start, _)| start <= line)
+}
+
 /// Count included and hit coverage points for one callable span.
 /// `ranges` must be merged and disjoint; intervals are clipped to the span so
 /// nested callable evidence is removed exactly once.
@@ -1032,7 +1039,7 @@ pub(crate) fn complete_coverage<'t>(
             .copied()
             .filter(|&line| {
                 !conditional.get(line - 1).copied().unwrap_or(false)
-                    && !ranges.iter().any(|&(a, b)| a <= line && line <= b)
+                    && !in_merged_ranges(&ranges, line)
                     && !cov.contains(line)
             })
             .collect();
@@ -2569,6 +2576,40 @@ class C<T> {
             .find(|i| i.name == name)
             .unwrap()
             .unevidenced_lines
+    }
+
+    #[test]
+    fn merged_membership_matches_scanning_the_original_spans() {
+        for spans in [
+            vec![],
+            vec![(9, 9), (3, 5), (4, 7), (3, 3), (10, 12), (12, 14)],
+        ] {
+            let merged = merge_ranges(spans.clone());
+            for line in (1..=16).rev().chain([3, 9, 8, 9]) {
+                assert_eq!(
+                    in_merged_ranges(&merged, line),
+                    spans.iter().any(|&(a, b)| a <= line && line <= b),
+                    "line {line}, spans {spans:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn completion_excludes_both_ends_of_nested_spans_but_keeps_gaps() {
+        let source = "class C { void F() {
+            A();
+            B();
+            G(() => {
+                H();
+            }); B();
+            B(); B();
+            B(); void L() {} B();
+            B();
+        } }";
+        let items = completed(source, &[(2, 1)]);
+        assert_eq!(unevidenced(&items, "F"), [3, 7, 9]);
+        assert_eq!(coverage_of(&items, "F"), Some(0.25));
     }
 
     #[test]
