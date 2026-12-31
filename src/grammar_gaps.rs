@@ -30,16 +30,15 @@ const NOT_A_PATTERN: &[&str] = &[
     ")", "]", "}", ";", ",", "&&", "||", "?", "??", "=>", ":", "==", "!=",
 ];
 
-/// The leaf tokens of a tree in source order, without comments, directives and the
+/// Visit the leaf tokens of a tree in source order, without comments, directives and the
 /// zero-width (missing) nodes error recovery inserts.
-fn leaves<'t>(root: Node<'t>) -> Vec<Node<'t>> {
-    let mut out = Vec::new();
+fn for_each_leaf<'t>(root: Node<'t>, mut visit: impl FnMut(Node<'t>)) {
     let mut cursor = root.walk();
     'walk: loop {
         let node = cursor.node();
         let extra = is_extra(node);
         if node.child_count() == 0 && !extra && !node.byte_range().is_empty() {
-            out.push(node);
+            visit(node);
         }
         if !extra && cursor.goto_first_child() {
             continue;
@@ -53,7 +52,6 @@ fn leaves<'t>(root: Node<'t>) -> Vec<Node<'t>> {
             }
         }
     }
-    out
 }
 
 /// Whether `node` is the token `text` as written, not an identifier, literal
@@ -115,26 +113,25 @@ pub(crate) fn hide_lone_at_signs(source: &str) -> Option<String> {
 /// forms.
 pub(crate) fn rewrite(root: Node<'_>, source: &str) -> Option<String> {
     let bytes = source.as_bytes();
-    let tokens = leaves(root);
-    let mut edits: Vec<(usize, &'static [u8])> = Vec::new();
-    for (i, &token) in tokens.iter().enumerate() {
-        let next = tokens.get(i + 1).copied();
-        let text = &bytes[token.byte_range()];
-        if text == b"and" && next.is_some_and(|n| NOT_A_PATTERN.iter().any(|t| is(n, bytes, t))) {
-            edits.push((token.start_byte(), b"an_"));
-        } else if text == b"async" && async_is_name(bytes, token.end_byte()) {
-            edits.push((token.start_byte(), b"asyn_"));
+    let mut out = None;
+    // Only `and` needs the next leaf. Remember its final byte until then.
+    let mut pending_and = None;
+    for_each_leaf(root, |token| {
+        if let Some(at) = pending_and.take() {
+            if NOT_A_PATTERN.iter().any(|t| is(token, bytes, t)) {
+                out.get_or_insert_with(|| bytes.to_vec())[at] = b'_';
+            }
         }
-    }
-    if edits.is_empty() {
-        return None;
-    }
-    let mut out = bytes.to_vec();
-    for (at, with) in edits {
-        out[at..at + with.len()].copy_from_slice(with);
-    }
-    // Only ASCII bytes replaced ASCII bytes of the same length.
-    Some(String::from_utf8(out).expect("ASCII-for-ASCII rewrite keeps UTF-8"))
+        let end = token.end_byte();
+        match &bytes[token.byte_range()] {
+            b"and" => pending_and = Some(end - 1),
+            b"async" if async_is_name(bytes, end) => {
+                out.get_or_insert_with(|| bytes.to_vec())[end - 1] = b'_';
+            }
+            _ => {}
+        }
+    });
+    out.map(|bytes| String::from_utf8(bytes).expect("ASCII-for-ASCII rewrite keeps UTF-8"))
 }
 
 #[cfg(test)]
@@ -179,6 +176,15 @@ mod tests {
             rewrite(parse(text).root_node(), text).as_deref(),
             Some("class C { void M(object o) { return o is string an_ } }")
         );
+    }
+
+    #[test]
+    fn only_the_next_leaf_decides_each_and_rewrite() {
+        let text = "class C { int F(object o) => o is int and > 0 ? 1 : 0;
+            int G(object o) => o is string and /* c */ ? and.Length : 0;
+            int H(int async) { return async; } }";
+        let expected = text.replace("and /*", "an_ /*").replace("async", "asyn_");
+        assert_eq!(fixed(text), Some(expected));
     }
 
     #[test]
