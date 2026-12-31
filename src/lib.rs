@@ -655,10 +655,15 @@ impl FileContext<'_> {
         let (source, written) = if !written.has_error() && written.join().misplaced().is_empty() {
             (source, written)
         } else {
-            let reparsed = self.reparse(parser, &source, text, &written);
-            // Partial scoring reads the original trees of a file with errors.
+            let rewritten = if written.root().has_error() {
+                grammar_gaps::rewrite(written.root(), text)
+            } else {
+                None
+            };
+            // Release the original trees before parsing again unless partial
+            // scoring may need them if every retry fails.
             let original = (self.partial_unparsed && written.has_error()).then_some(written);
-            match reparsed {
+            match self.reparse(parser, &source, text, rewritten) {
                 // A grammar gap in the text as written: the rewritten trees are
                 // scored against the text as written.
                 Some(Reparsed::Written(rewritten)) => {
@@ -781,7 +786,12 @@ impl FileContext<'_> {
             if !tree.root_node().has_error() {
                 return Some(tree);
             }
-            Some(Self::reparse_rewritten(parser, text, tree.root_node()).unwrap_or(tree))
+            let rewritten = grammar_gaps::rewrite(tree.root_node(), text);
+            Some(
+                rewritten
+                    .and_then(|s| Self::parse_rewritten(parser, s))
+                    .unwrap_or(tree),
+            )
         })
     }
 
@@ -795,12 +805,12 @@ impl FileContext<'_> {
         parser: &mut TsParser,
         source: &str,
         text: &str,
-        written: &Variants,
+        rewritten: Option<String>,
     ) -> Option<Reparsed> {
-        if written.root().has_error() {
+        if let Some(rewritten) = rewritten {
             // The rewritten trees must also pass the placement check that the
             // text as written is held to.
-            if let Some(tree) = Self::reparse_rewritten(parser, text, written.root()) {
+            if let Some(tree) = Self::parse_rewritten(parser, rewritten) {
                 let all = self.read_branches(parser, text, tree);
                 if !all.has_error() && all.join().misplaced().is_empty() {
                     return Some(Reparsed::Written(all));
@@ -813,21 +823,17 @@ impl FileContext<'_> {
         #[cfg(test)]
         work::count(work::Unit::Parse);
         let tree = if tree.root_node().has_error() {
-            Self::reparse_rewritten(parser, &resolved, tree.root_node())?
+            let rewritten = grammar_gaps::rewrite(tree.root_node(), &resolved)?;
+            drop(tree);
+            Self::parse_rewritten(parser, rewritten)?
         } else {
             tree
         };
         Some(Reparsed::Resolved(resolved, tree))
     }
 
-    /// Parse `text` again with its grammar gaps rewritten, keeping only an
-    /// error-free tree. The tree's byte offsets are those of `text`.
-    fn reparse_rewritten(
-        parser: &mut TsParser,
-        text: &str,
-        root: tree_sitter::Node<'_>,
-    ) -> Option<tree_sitter::Tree> {
-        let rewritten = grammar_gaps::rewrite(root, text)?;
+    /// Keep only an error-free tree with the original byte offsets.
+    fn parse_rewritten(parser: &mut TsParser, rewritten: String) -> Option<tree_sitter::Tree> {
         let tree = parser.parse(&rewritten, None)?;
         #[cfg(test)]
         work::count(work::Unit::Parse);
@@ -1156,6 +1162,27 @@ mod tests {
         scan(&options(dir.path(), 4)).unwrap();
         // One read, hash, decode and parse per file, plus the verification's read and hash.
         assert_eq!(work::take(), [80, 80, 40, 40]);
+    }
+
+    #[test]
+    fn failed_rewrite_scores_the_original_without_parsing_it_again() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(
+            dir.path().join("a.cs"),
+            "class C {\nvoid Keep() {}\nint F(object o) => o is string and ? and.Length : 0;\nint Bad() => ;\n}\n",
+        )
+        .unwrap();
+        work::take();
+        let result = scan(&ScanOptions {
+            partial_unparsed: true,
+            ..options(dir.path(), 1)
+        })
+        .unwrap();
+        assert_eq!(work::take()[3], 2);
+        // Rewriting repairs F, but Bad still fails, so only Keep was intact
+        // in the original tree used for partial scoring.
+        assert_eq!(result.report().functions.len(), 1);
+        assert_eq!(result.report().functions[0].name, "Keep");
     }
 
     #[test]
