@@ -288,3 +288,31 @@ fn groups_after_a_clipped_namespace_keep_their_own_branches() {
         ["3:N.C.M()=1", "6:D.F()=1", "8:E.G()=1"]
     );
 }
+
+#[test]
+fn separate_classes_keep_their_methods_after_empty_branches() {
+    let source = "class A {
+#if X
+void F() {}
+#endif
+}
+class B {
+#if X
+#elif Y
+void G() {}
+#else
+void H() {}
+#endif
+}
+class C {
+#if X
+#else
+void I() {}
+#endif
+}
+";
+    assert_eq!(
+        scores(source, &[]),
+        ["3:A.F()=1", "9:B.G()=1", "11:B.H()=1", "17:C.I()=1"]
+    );
+}
