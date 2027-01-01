@@ -4,7 +4,7 @@ use crate::branches::{directive_word, is_extra, Cursor, View};
 use crate::error::{fail, ErrorKind, OptionExt, Result};
 use crate::Item;
 use sha2::{Digest, Sha256};
-use std::{collections::HashMap, num::NonZeroU16};
+use std::{collections::HashMap, num::NonZeroU16, ops::Range};
 use tree_sitter::{Language, Node, TreeCursor};
 
 /// Recognize implemented callable bodies, leaving explicit property/indexer accessors separate.
@@ -919,11 +919,20 @@ impl KindTable {
 /// inclusive, at any nesting), indexed by zero-based line. Such lines may not
 /// be compiled, so they never count as executable. `None` when the source
 /// remaps lines with `#line`, which makes derived lines meaningless.
-fn conditional_lines(source: &str) -> Option<Vec<bool>> {
+///
+/// `inside` holds the zero-based lines that start inside a comment or string,
+/// as disjoint ranges in source order. A `#` there is text, not a directive.
+fn conditional_lines(source: &str, inside: &[Range<usize>]) -> Option<Vec<bool>> {
     let mut depth = 0usize;
     let mut lines = Vec::new();
-    for text in source.lines() {
-        let directive = text.trim_start().strip_prefix('#').map(str::trim_start);
+    let mut inside = inside.iter().peekable();
+    for (row, text) in source.lines().enumerate() {
+        while inside.next_if(|rows| rows.end <= row).is_some() {}
+        let directive = text
+            .trim_start()
+            .strip_prefix('#')
+            .filter(|_| !inside.peek().is_some_and(|rows| rows.contains(&row)))
+            .map(str::trim_start);
         let word = |w: &str| {
             directive.is_some_and(|d| {
                 d.strip_prefix(w).is_some_and(|rest| {
@@ -943,6 +952,16 @@ fn conditional_lines(source: &str) -> Option<Vec<bool>> {
         }
     }
     Some(lines)
+}
+
+/// The zero-based lines that start inside `node` when it is a token that spans
+/// lines: a block comment or the text of a string. Directives also end on a
+/// later line, and the opaque one of unread branches holds other directives.
+fn lines_inside(node: Node<'_>) -> Option<Range<usize>> {
+    let (start, end) = (node.start_position(), node.end_position());
+    let rows = start.row + 1..end.row + usize::from(end.column > 0);
+    (!rows.is_empty() && node.child_count() == 0 && !node.kind().starts_with("preproc_"))
+        .then_some(rows)
 }
 
 /// A callable met by [`complete_coverage`]'s walk.
@@ -975,9 +994,8 @@ pub(crate) fn complete_coverage<'t>(
     items: &mut [Item],
 ) {
     let view = view.into();
-    let Some(conditional) = conditional_lines(source) else {
-        return;
-    };
+    let has_directives = source.lines().any(|l| l.trim_start().starts_with('#'));
+    let mut inside = Vec::new();
     let mut done: HashMap<(usize, usize, String), Owned<'t>> = HashMap::new();
     let mut open: Vec<Owned<'t>> = Vec::new();
     let mut stack = vec![(view.root(), 0usize)];
@@ -985,6 +1003,9 @@ pub(crate) fn complete_coverage<'t>(
         while open.last().is_some_and(|o| o.depth >= depth) {
             let owned = open.pop().expect("checked");
             done.insert(owned.key.clone(), owned);
+        }
+        if has_directives {
+            inside.extend(lines_inside(node));
         }
         let start = view.start(node);
         if kinds.callable(node) {
@@ -1020,6 +1041,10 @@ pub(crate) fn complete_coverage<'t>(
     for owned in open {
         done.insert(owned.key.clone(), owned);
     }
+    inside.sort_unstable_by_key(|rows| rows.start);
+    let Some(conditional) = conditional_lines(source, &inside) else {
+        return;
+    };
     for item in items.iter_mut() {
         let Some(owned) = done.get(&(item.line, item.column, item.kind.clone())) else {
             continue;
@@ -2764,8 +2789,52 @@ class C<T> {
         assert!(unevidenced(&items, "F").is_empty());
         // A directive word only counts as a whole word.
         assert_eq!(
-            conditional_lines("#iffy\n#lineage\nx\n"),
+            conditional_lines("#iffy\n#lineage\nx\n", &[]),
             Some(vec![false, false, false])
         );
+    }
+
+    #[test]
+    fn directive_text_in_comments_and_strings_changes_nothing() {
+        // Whatever the text, the call after it is executable and has no point.
+        let around = |open: &str, text: &str, close: &str| {
+            format!("class C {{\n void F() {{\n{open}\n{text}\n  {close}\n\n\n  A();\n }}\n}}\n")
+        };
+        let forms = [
+            ("/*", "*/"),
+            ("  B(); /* x", "*/"),
+            ("  var s = @\"", "\";"),
+            ("  var s = $@\"{1}", "{2}\";"),
+            ("  var s = \"\"\"", "\"\"\";"),
+            ("  var s = $\"\"\"", "\"\"\";"),
+            ("  var s = $$\"\"\"", "{{1}} x\n  \"\"\";"),
+        ];
+        for (open, close) in forms {
+            for text in [
+                "plain",
+                "  #line 100",
+                "  #if FOO",
+                "  #endif",
+                "  # if FOO",
+            ] {
+                let source = around(open, text, close);
+                let last = source.lines().count() - 2;
+                let items = completed(&source, &[(3, 1)]);
+                assert_eq!(unevidenced(&items, "F"), [last], "{source}");
+            }
+        }
+    }
+
+    #[test]
+    fn directives_next_to_comments_still_apply() {
+        // A directive right after a comment is real.
+        for comment in ["/*\n*/", "/// a\n/// b"] {
+            let source = format!(
+                "class C {{\n void F() {{\n{comment}\n#if X\n  A();\n#endif\n  B();\n }}\n}}\n"
+            );
+            assert_eq!(unevidenced(&completed(&source, &[(2, 1)]), "F"), [8]);
+            let remapped = format!("{comment}\n#line 100\n{source}");
+            assert!(unevidenced(&completed(&remapped, &[(5, 1)]), "F").is_empty());
+        }
     }
 }
