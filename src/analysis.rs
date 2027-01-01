@@ -2815,6 +2815,14 @@ class C<T> {
     }
 
     #[test]
+    fn directive_text_on_the_closing_line_of_a_token_is_text() {
+        for token in ["/*\n#if X */", "var s = @\"\n#if X\";", "/*\n#line 100 */"] {
+            let source = format!("class C {{\n void F() {{\n{token}\n  A();\n }}\n}}\n");
+            assert_eq!(unevidenced(&completed(&source, &[(3, 1)]), "F"), [5]);
+        }
+    }
+
+    #[test]
     fn directives_next_to_comments_still_apply() {
         // A directive right after a comment is real.
         for comment in ["/*\n*/", "/// a\n/// b"] {
