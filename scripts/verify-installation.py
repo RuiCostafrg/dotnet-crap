@@ -250,44 +250,27 @@ def installer_env(prefix, script_text, base_url, prefix_dir, config_dir):
 
 
 def verify_shell(args, root, served, base, digest_map, prefix):
-    target = None
-    for scenario in (['fresh'] if not args.previous_assets else ['upgrade', 'fresh']):
-        install_dir = root / scenario / 'bin with spaces'
-        config = root / scenario / 'config'
-        env = installer_env(prefix, args.script_text, base, install_dir, config)
-        receipt = config / PACKAGE / f'{PACKAGE}-receipt.json'
+    install_dir = root / 'fresh' / 'bin with spaces'
+    config = root / 'fresh' / 'config'
+    env = installer_env(prefix, args.script_text, base, install_dir, config)
+    receipt = config / PACKAGE / f'{PACKAGE}-receipt.json'
 
-        def install(expected_version, expected_digests):
-            run(['sh', served / INSTALLER], env=env)
-            executable = install_dir / BINARY
-            digest = hashlib.sha256(regular(executable)).hexdigest()
-            selected = confirm_installed_target(expected_digests, digest, args.target)
-            parsed = json.loads(regular(receipt))
-            if parsed['version'] != expected_version or \
-                    Path(parsed['install_prefix']).resolve() != install_dir.resolve():
-                raise ValueError('Installer receipt has incorrect version or prefix')
-            smoke(executable, expected_version, args.fixture)
-            return selected
+    def install():
+        run(['sh', served / INSTALLER], env=env)
+        executable = install_dir / BINARY
+        digest = hashlib.sha256(regular(executable)).hexdigest()
+        selected = confirm_installed_target(digest_map, digest, args.target)
+        parsed = json.loads(regular(receipt))
+        if parsed['version'] != args.version or \
+                Path(parsed['install_prefix']).resolve() != install_dir.resolve():
+            raise ValueError('Installer receipt has incorrect version or prefix')
+        smoke(executable, args.version, args.fixture)
+        return selected
 
-        if scenario == 'upgrade':
-            previous_digests = {
-                t: hashlib.sha256(digest_for(args.previous_assets, args.previous_version, t)).hexdigest()
-                for t in candidate_targets(args.target, digest_map)}
-            install(args.previous_version, previous_digests)
-        target = install(args.version, digest_map)
-        if not args.previous_assets:
-            # A fresh reinstall must succeed over an existing installation.
-            install(args.version, digest_map)
+    target = install()
+    # A fresh reinstall must succeed over an existing installation.
+    install()
     print(f'Installed archive target confirmed by byte identity: {target}')
-
-
-def digest_for(assets, version, target):
-    """Digest of the binary inside a previous release's verified archive."""
-    validate_version(version)
-    name = archive_name(target)
-    archive = regular(assets / name)
-    verify_checksum(archive, name, parse_checksum(regular(assets / (name + '.sha256')).decode(), name))
-    return extract_binary(archive)
 
 
 def verify_homebrew(args, root, served, digest_map):
@@ -379,23 +362,14 @@ def build_parser():
     parser.add_argument('--installer', choices=['shell', 'homebrew'], required=True)
     parser.add_argument('--fixture', type=Path, default=Path('examples/Fixture'),
                         help='C# fixture scanned by the installed CLI (default: examples/Fixture)')
-    parser.add_argument('--previous-assets', type=Path,
-                        help='optional: assets of a previously released version to upgrade from')
-    parser.add_argument('--previous-version',
-                        help='optional: version of --previous-assets (unused today)')
     parser.add_argument('--brew-test', action='store_true',
                         help='also attempt brew test (best effort, no generated test block)')
     return parser
 
 
 def main():
-    parser = build_parser()
-    args = parser.parse_args()
+    args = build_parser().parse_args()
     validate_version(args.version)
-    if bool(args.previous_assets) != bool(args.previous_version):
-        parser.error('--previous-assets and --previous-version must be given together')
-    if args.previous_assets and args.previous_version == args.version:
-        raise ValueError('Upgrade verification needs two different release versions')
     verify(args)
 
 

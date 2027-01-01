@@ -254,7 +254,6 @@ class ArgumentTests(unittest.TestCase):
              '--installer', 'homebrew', '--fixture', 'examples/Fixture'])
         self.assertEqual(args.installer, 'homebrew')
         self.assertEqual(args.fixture, Path('examples/Fixture'))
-        self.assertIsNone(args.previous_assets)
 
 
 if __name__ == '__main__':
