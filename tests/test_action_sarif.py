@@ -81,6 +81,17 @@ class Rewrite(unittest.TestCase):
             base = data['runs'][0]['originalUriBaseIds']['%SRCROOT%']['uri']
             self.assertEqual(base, Path(workspace).resolve().as_uri().rstrip('/') + '/')
 
+    def test_skipped_file_warnings_are_prefixed_like_results(self):
+        data = report()
+        warning = {'level': 'warning', 'message': {'text': 'invalid C# syntax in bad.cs'},
+                   'locations': [{'physicalLocation': {
+                       'artifactLocation': {'uri': 'bad.cs', 'uriBaseId': '%SRCROOT%'}}}]}
+        data['runs'][0]['invocations'] = [
+            {'executionSuccessful': True, 'toolExecutionNotifications': [warning, {'message': {'text': 'm'}}]},
+            {'executionSuccessful': True}]
+        sarif.rewrite(data, 'src', '.')
+        self.assertEqual(warning['locations'][0]['physicalLocation']['artifactLocation']['uri'], 'src/bad.cs')
+
     def test_absolute_and_scheme_uris_are_left_alone(self):
         data = report(('/abs/File.cs', 'file:///x/File.cs'))
         with tempfile.TemporaryDirectory() as workspace:

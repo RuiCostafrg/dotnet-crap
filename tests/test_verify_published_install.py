@@ -278,18 +278,26 @@ class PublishedInstall(unittest.TestCase):
         attempts = []
 
         def fake(command, **kwargs):
-            if command[:3] == ['dotnet', 'tool', 'install']:
-                attempts.append(command)
-                if len(attempts) == 1:
-                    raise subprocess.CalledProcessError(1, command)
-                raise RuntimeError('stop after the retried install')
-            return ''
+            self.assertEqual(command[:3], ['dotnet', 'tool', 'install'])
+            attempts.append(command)
+            if len(attempts) == 1:
+                return subprocess.CompletedProcess(command, 1, '', 'not found')
+            raise RuntimeError('stop after the retried install')
 
-        with patch.object(install, 'run', side_effect=fake), patch.object(install.time, 'sleep') as sleep:
+        with patch.object(install.subprocess, 'run', side_effect=fake), patch.object(install.time, 'sleep') as sleep:
             with self.assertRaisesRegex(RuntimeError, 'stop after the retried install'):
                 install.tool(self.args, self.root, source=install.NUGET_ORG)
         self.assertEqual(len(attempts), 2)
         sleep.assert_called_once_with(install.NUGET_RETRY_SECONDS)
+
+    def test_registry_install_fails_after_its_last_attempt(self):
+        import subprocess
+        failed = subprocess.CompletedProcess([], 1, '', 'not found')
+        with patch.object(install.subprocess, 'run', return_value=failed) as run, \
+                patch.object(install.time, 'sleep'):
+            with self.assertRaisesRegex(ValueError, 'expected 0, got 1'):
+                install.tool(self.args, self.root, source=install.NUGET_ORG)
+        self.assertEqual(run.call_count, install.NUGET_ATTEMPTS)
 
 
 if __name__ == '__main__':
