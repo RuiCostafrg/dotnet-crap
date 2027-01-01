@@ -764,13 +764,28 @@ impl<'t> Joined<'t> {
                     .collect()
             })
             .collect();
-        for group in &all.groups {
+        // Groups discovered in later trees can be out of order or nested.
+        // Only use the neighbours as bounds when every group is disjoint.
+        let disjoint = all
+            .groups
+            .iter()
+            .all(|g| !g.branches.is_empty() && g.start() < g.endif.end)
+            && all
+                .groups
+                .windows(2)
+                .all(|pair| pair[0].endif.end <= pair[1].start());
+        for (i, group) in all.groups.iter().enumerate() {
             // Never closed, so already invalid.
             if group.branches.is_empty() {
                 continue;
             }
             let range = group.start()..group.endif.end;
-            if joined.place(all, &parts, group).is_none() {
+            let gap = disjoint.then(|| {
+                let left = all.groups[..i].last().map_or(0, |g| g.endif.end);
+                let right = all.groups.get(i + 1).map_or(usize::MAX, Group::start);
+                left..right
+            });
+            if joined.place(all, &parts, group, gap).is_none() {
                 joined.misplaced.push(range);
             }
         }
@@ -794,6 +809,7 @@ impl<'t> Joined<'t> {
         all: &'t Variants,
         parts: &[HashMap<usize, Vec<Node<'t>>>],
         group: &Group,
+        gap: Option<Range<usize>>,
     ) -> Option<()> {
         let range = group.start()..group.endif.end;
         let runs: Vec<Run<'t>> = group
@@ -806,6 +822,14 @@ impl<'t> Joined<'t> {
         // elsewhere in every tree.
         let span_of = |n: Node<'_>| {
             let (mut start, mut end) = (n.start_byte(), n.end_byte());
+            // Neither endpoint can move between the previous #endif and
+            // the next #if. The current group never adjusts its own span.
+            if gap
+                .as_ref()
+                .is_some_and(|bounds| bounds.start <= start && end <= bounds.end)
+            {
+                return (start, end);
+            }
             for g in all.groups.iter().filter(|g| !g.branches.is_empty()) {
                 let (first, last) = (g.start(), g.endif.end);
                 if last <= range.start && first <= start && start < last {
