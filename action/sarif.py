@@ -36,8 +36,11 @@ def rewrite(report, prefix, workspace):
     prefix = quote(prefix, safe='/')
     workspace_uri = Path(os.path.realpath(workspace)).as_uri().rstrip('/') + '/'
     for run in report.get('runs', []):
-        for result in run.get('results', []):
-            for location in result.get('locations', []):
+        # Warnings about skipped and partly scored files have locations too.
+        warnings = [notification for invocation in run.get('invocations', [])
+                    for notification in invocation.get('toolExecutionNotifications', [])]
+        for located in run.get('results', []) + warnings:
+            for location in located.get('locations', []):
                 artifact = location.get('physicalLocation', {}).get('artifactLocation', {})
                 uri = artifact.get('uri')
                 if prefix and isinstance(uri, str) and '://' not in uri and not uri.startswith('/'):

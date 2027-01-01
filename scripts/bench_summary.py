@@ -109,7 +109,7 @@ def render(synthetic, repos, profile):
     """The whole summary as Markdown."""
     parts = [f"Build profile: `{profile}` for both base and head. {runner_line(synthetic or repos)}".rstrip(),
              "Ratios are head over base (below 1 is faster or smaller). Only a ratio marked `separated` is a claim: "
-             "every head sample beat every base sample. Rows from different jobs or runners are not comparable."]
+             "every head sample was below, or every one above, all base samples. Rows from different jobs or runners are not comparable."]
     if synthetic:
         parts.append("### Generated workloads\n\n" + table(*synthetic_rows(synthetic)))
     if repos:

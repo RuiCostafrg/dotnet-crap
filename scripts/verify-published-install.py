@@ -31,6 +31,10 @@ def load(name):
     return module
 
 
+class CommandError(ValueError):
+    """A command ended with an unexpected exit status."""
+
+
 def run(command, *, cwd=None, env=None, expected=0):
     env = dict(os.environ if env is None else env)
     for name in ('GH_TOKEN', 'GITHUB_TOKEN'):
@@ -39,8 +43,8 @@ def run(command, *, cwd=None, env=None, expected=0):
     # nosemgrep: python.lang.security.audit.dangerous-subprocess-use-audit
     result = subprocess.run(command, cwd=cwd, env=env, capture_output=True, text=True, timeout=900)
     if result.returncode != expected:
-        raise ValueError(f'{command}: expected {expected}, got {result.returncode}\n'
-                         f'{result.stdout[-8000:]}\n{result.stderr[-8000:]}')
+        raise CommandError(f'{command}: expected {expected}, got {result.returncode}\n'
+                           f'{result.stdout[-8000:]}\n{result.stderr[-8000:]}')
     return result.stdout.strip()
 
 
@@ -184,7 +188,7 @@ def tool(args, work, source=None):
         try:
             run(command, env=env)
             break
-        except subprocess.CalledProcessError:
+        except CommandError:
             if attempt == attempts:
                 raise
             shutil.rmtree(destination, ignore_errors=True)
