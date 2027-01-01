@@ -298,6 +298,12 @@ class ValidateTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             bench.validate(report, self.wl, True)
 
+    def test_rejects_duplicate_that_hides_a_missing_callable(self):
+        report = scanner_report(self.wl, True)
+        report["functions"][1] = copy.deepcopy(report["functions"][0])
+        with self.assertRaisesRegex(ValueError, "order or identity"):
+            bench.validate(report, self.wl, True)
+
     def test_rejects_swapped_order(self):
         report = scanner_report(self.wl, True)
         report["functions"][0], report["functions"][1] = report["functions"][1], report["functions"][0]

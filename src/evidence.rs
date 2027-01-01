@@ -175,13 +175,17 @@ mod snapshot_tests {
 
     #[test]
     fn reports_first_failure_in_snapshot_order() {
-        // JSON entry order differs from snapshot order; both bindings fail.
+        // Both bindings fail, and the snapshot is not in the entries' sorted order.
         let json = format!(
             r#"{{"version":1,"files":{{"b.cs":{{"sha256":"{HASH}","lines":{{"2":1}}}},"a.cs":{{"sha256":"{HASH}","lines":{{"4":1}}}}}}}}"#
         );
-        let error = check(&json).unwrap_err();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("c.json");
+        fs::write(&path, json).unwrap();
+        let files = ["b.cs", "a.cs"].map(|name| (name.into(), HASH.into(), 1));
+        let error = check_snapshot(&path, &files).unwrap_err();
         assert_eq!(error.kind(), ErrorKind::Coverage);
-        assert_eq!(error.to_string(), "coverage line outside a.cs");
+        assert_eq!(error.to_string(), "coverage line outside b.cs");
     }
 
     #[test]

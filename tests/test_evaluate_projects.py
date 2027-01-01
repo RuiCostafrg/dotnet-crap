@@ -186,7 +186,7 @@ class TailTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "log"
             path.write_bytes(b"\xff\xfeok")
-            self.assertEqual(evaluate.tail(path, 2), "ok")
+            self.assertEqual(evaluate.tail(path, 4), "\ufffd\ufffdok")
 
     def test_missing_file_is_empty(self):
         self.assertEqual(evaluate.tail(Path("/nonexistent/evaluate-projects.log")), "")

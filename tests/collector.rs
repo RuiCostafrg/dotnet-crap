@@ -187,12 +187,11 @@ fn failures_leave_no_evidence_and_private_directories_are_removed() {
             r#"<coverage><packages><package><classes><class filename="C.cs"><lines><line number="3" hits="1"/></lines></class></classes></package></packages></coverage>"#,
         )
         .unwrap();
-        assert!(collect(&options).is_err(), "{script}");
+        let error = collect(&options).expect_err(script);
         assert!(!options.output.exists());
         let results_path = fs::read_to_string(options.root.join("results-path")).unwrap();
         assert!(!std::path::Path::new(&results_path).exists());
         if script == "pass" {
-            let error = collect(&options).unwrap_err();
             assert!(error.to_string().contains("found 0"), "{error:#}");
         }
     }
@@ -492,36 +491,13 @@ fn literal_backslashes_cannot_alias_native_source_paths() {
 
 #[test]
 fn skip_unparsed_snapshots_broken_sources_and_imports_their_coverage() {
-    let dir = tempfile::tempdir().unwrap();
-    fs::write(
-        dir.path().join("C.cs"),
-        "class C {\n int F(int n) {\n if(n > 0) return 1;\n return 0;\n }\n}\n",
-    )
-    .unwrap();
-    fs::write(dir.path().join("Bad.cs"), "class Bad { void M( }\n").unwrap();
     let script = r#"import pathlib,sys
 p=pathlib.Path(sys.argv[1]); assert p.is_dir() and not list(p.iterdir())
 (p/'run').mkdir()
 (p/'run'/'coverage.cobertura.xml').write_text('<coverage><sources/><packages><package><classes><class filename="C.cs"><lines><line number="3" hits="1"/><line number="4" hits="0"/></lines></class><class filename="Bad.cs"><lines><line number="1" hits="1"/></lines></class></classes></package></packages></coverage>')
 "#;
-    let mut options = CollectOptions {
-        root: dir.path().to_owned(),
-        paths: vec![],
-        output: dir.path().join("native.json"),
-        command: ["python3", "-c", script, "{results}"]
-            .into_iter()
-            .map(OsString::from)
-            .collect(),
-        expected_reports: 1,
-        timeout: std::time::Duration::from_secs(60),
-        jobs: None,
-        defines: Vec::new(),
-        skip_unparsed: false,
-        respect_ignore_files: true,
-        include: Vec::new(),
-        exclude: Vec::new(),
-        reports_dir: None,
-    };
+    let (dir, mut options) = fixture(script);
+    fs::write(dir.path().join("Bad.cs"), "class Bad { void M( }\n").unwrap();
     let error = collect(&options).unwrap_err();
     assert_eq!(error.kind(), dotnet_crap::ErrorKind::Syntax);
     assert!(!options.output.exists());

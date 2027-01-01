@@ -468,12 +468,14 @@ fn pinned_coverlet_collector_emits_fresh_multproject_cobertura() {
         assert_eq!(item.coverage, Some(ratio));
         assert!((item.crap - score).abs() < 1e-12);
     }
-    for item in report
+    let full: Vec<_> = report
         .report()
         .functions
         .iter()
         .filter(|i| i.name == "Full")
-    {
+        .collect();
+    assert_eq!(full.len(), 2);
+    for item in full {
         assert_eq!(item.coverage, Some(1.0));
         assert_eq!(item.crap, 2.0);
     }
@@ -499,11 +501,7 @@ fn pinned_coverlet_collector_emits_fresh_multproject_cobertura() {
 
     // Opting this pinned VSTest fixture into the MTP runner is unsupported.
     // This is a real SDK rejection, not an inferred parity assertion.
-    fs::write(
-        fixture.join("global.json"),
-        r#"{"test":{"runner":"Microsoft.Testing.Platform"}}"#,
-    )
-    .unwrap();
+    enable_mtp(&fixture);
     let probe = Command::new("dotnet")
         .current_dir(&fixture)
         .args(["test", "--solution", "CoverletFixtures.sln"])

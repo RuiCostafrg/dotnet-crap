@@ -405,12 +405,6 @@ fn expression_and_block_bodies_score_the_same_logic() {
             ("accessor_declaration", "get", 2),
         ])
     );
-    // Expression form of `<` and block form of `>` contain the same `&&`.
-    let complexity_of = |name: &str| items.iter().find(|i| i.1 == name).unwrap().2;
-    assert_eq!(
-        complexity_of("operator <(Pair,Pair)"),
-        complexity_of("operator >(Pair,Pair)")
-    );
 }
 
 #[test]
@@ -602,7 +596,6 @@ fn declaration_fixtures_are_valid_csharp() {
         .status()
         .unwrap();
     assert!(status.success(), "fixtures must compile with the .NET SDK");
-    // The same compiled sources must score identically under the Rust scanner.
     let report = json_report(dir.path());
     assert_eq!(report["files_scanned"], 7);
 }

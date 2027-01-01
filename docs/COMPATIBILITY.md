@@ -64,8 +64,9 @@ files in [`schemas/`](../schemas/), with `$id`s of the form
 | Config | `config.v1.schema.json` | input |
 | Baseline | `baseline.v1.schema.json` | input |
 
-Do not add a `"$schema"` key to a config or baseline file: the readers reject
-unknown keys. Point your editor's schema mapping at the file instead.
+A config file may name its schema in a `"$schema"` key from 2.5.0 on; older
+versions reject it. Do not add one to a baseline or native coverage file: those
+readers reject it as an unknown key.
 
 Output schemas (the report) allow unknown fields at every level: **consumers
 must ignore fields they do not know**, because minor releases may add them.

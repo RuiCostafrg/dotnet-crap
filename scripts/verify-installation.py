@@ -7,10 +7,6 @@ referenced through file:// URLs for Homebrew, so nothing has to be published
 first. Every installed executable is compared with the binary inside the
 checksum-verified candidate archive, and the archive the installer or formula
 selected (GNU or musl on Linux) is confirmed by byte identity.
-
-Simplified from ts-crap's scripts/verify-installation.py: no Windows/PowerShell,
-no coverage helpers, and the previous-version upgrade path is optional and
-currently unused because dotnet-crap has never been released.
 """
 import argparse
 from functools import partial

@@ -48,30 +48,6 @@ cp -R "$1"/. "$2"/
 """
 
 
-def validate_report(report, files, has_coverage):
-    """Reject incomplete corpus identities or scores that differ from the known C# fixture."""
-    expected = {(f"C{i:06}.cs", name) for i in range(files) for name in ("F", "G")}
-    if not isinstance(report, dict) or not isinstance(report.get("functions"), list):
-        raise ValueError("benchmark report must contain a functions list")
-    functions = report["functions"]
-    if not all(isinstance(item, dict) for item in functions):
-        raise ValueError("benchmark report contains invalid callable records")
-    actual = {(item.get("file"), item.get("name")) for item in functions}
-    if (report.get("files_scanned") != files or len(functions) != files * 2
-            or actual != expected or len(actual) != len(functions)):
-        raise ValueError("benchmark scan did not process the complete corpus")
-    for item in functions:
-        complexity = 3 if item["name"] == "F" else 2
-        ratio = (0.5 if item["name"] == "F" else 1.0) if has_coverage else None
-        score = (4.125 if item["name"] == "F" else 2.0) if has_coverage else complexity ** 2 + complexity
-        if (item.get("complexity") != complexity or item.get("coverage") != ratio
-                or not isinstance(item.get("crap"), (float, int))
-                or not math.isclose(item["crap"], score, rel_tol=0, abs_tol=1e-12)):
-            raise ValueError("benchmark callable score differs from the generated corpus")
-    if report.get("failed") is not False:
-        raise ValueError("benchmark must pass its threshold gate")
-
-
 def validate_collected(evidence, workload):
     """Require collected native evidence to equal the generator's independent line map."""
     if evidence != workload.native_coverage:
@@ -564,7 +540,6 @@ def main(argv=None):
             for who, outcome in outcomes.items():
                 if references.setdefault(who, outcome) != outcome:
                     raise ValueError("output changed between runs")
-    corpus = {}
     if repo is None:
         corpus = {
             "workload": workload.name,

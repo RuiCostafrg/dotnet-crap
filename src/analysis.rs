@@ -505,8 +505,7 @@ impl CoverageIndex {
 }
 
 /// Sort and merge excluded line intervals into disjoint ascending ranges.
-fn merge_ranges(ranges: Vec<(usize, usize)>) -> Vec<(usize, usize)> {
-    let mut ranges = ranges;
+fn merge_ranges(mut ranges: Vec<(usize, usize)>) -> Vec<(usize, usize)> {
     ranges.sort_unstable();
     let mut merged: Vec<(usize, usize)> = Vec::new();
     for (start, end) in ranges {
@@ -1429,12 +1428,7 @@ mod tests {
 
     /// Run the actual collector with deliberately small independent resource limits.
     fn collect_with_limits(source: &str, traversal: usize, scoring: usize) -> Result<Vec<Item>> {
-        let mut parser = TsParser::new();
-        parser
-            .set_language(&tree_sitter_c_sharp::LANGUAGE.into())
-            .unwrap();
-        let tree = parser.parse(source, None).unwrap();
-        assert!(!tree.root_node().has_error());
+        let tree = parse(source);
         let mut items = Vec::new();
         collect(
             &KindTable::new(&csharp()),
@@ -1830,12 +1824,7 @@ class C<T> {
 
     /// Run the collector against native coverage points for one source file.
     fn collect_with_coverage(source: &str, points: &[(usize, u64)]) -> Vec<Item> {
-        let mut parser = TsParser::new();
-        parser
-            .set_language(&tree_sitter_c_sharp::LANGUAGE.into())
-            .unwrap();
-        let tree = parser.parse(source, None).unwrap();
-        assert!(!tree.root_node().has_error());
+        let tree = parse(source);
         let coverage = CoverageIndex::new(points.iter().copied());
         let mut items = Vec::new();
         let traversal = collect(
@@ -2822,6 +2811,14 @@ class C<T> {
                 let items = completed(&source, &[(3, 1)]);
                 assert_eq!(unevidenced(&items, "F"), [last], "{source}");
             }
+        }
+    }
+
+    #[test]
+    fn directive_text_on_the_closing_line_of_a_token_is_text() {
+        for token in ["/*\n#if X */", "var s = @\"\n#if X\";", "/*\n#line 100 */"] {
+            let source = format!("class C {{\n void F() {{\n{token}\n  A();\n }}\n}}\n");
+            assert_eq!(unevidenced(&completed(&source, &[(3, 1)]), "F"), [5]);
         }
     }
 
