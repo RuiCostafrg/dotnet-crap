@@ -1,5 +1,49 @@
 # Changelog
 
+## [2.9.0](https://github.com/RuiCostafrg/dotnet-crap/releases/tag/v2.9.0)
+
+### Behavior changes to check before you upgrade
+
+- **Some files can now show lower coverage, and a gate that wrongly passed before
+  can fail.** This affects files where a line inside a block comment or multi-line
+  string starts with text such as `#line 100` or `#if FOO`. That text was read as a
+  real directive, which hid lines without coverage: a method could show 100%
+  instead of 50% and pass `--require-coverage`. It is now ignored, so these files
+  can list more `unevidenced_lines`, get a higher CRAP score, and fail
+  `--require-coverage` or `--fail-on-score`. Files with only real directives score
+  as before.
+
+### Fixes
+
+- Action, with `sarif: true`: a path after `--` that looks like an option, such as
+  `--output` or `--root=x`, is now treated as a path. Before, the scan was rejected
+  or the paths in the report got the wrong prefix.
+- Action, with `sarif: true`: when the scan root is a subdirectory, warnings about
+  skipped or partly scored files now point at the right file, as findings already
+  did.
+- The baseline schema no longer requires `coverage` in each entry. The reader
+  already accepted entries without it.
+
+### Performance
+
+Reports and scores are the same as before. The gains show on large or unusual
+inputs, so ordinary projects gain less.
+
+- Naming many sibling folders on the command line is faster, also when an ignore
+  file excludes the folder above them.
+- A scan against a baseline with thousands of file moves is faster.
+- Coverage for a callable with thousands of local functions or lambdas is computed
+  faster.
+- A file with thousands of separate `#if` groups is scanned faster when none of
+  them is nested.
+- Large files that use `and` or `async` as ordinary names need less memory.
+
+### Tests and release checks
+
+- Tests that could not fail were repaired, and unused code was removed.
+- The check of the published NuGet package now retries a failed install, as
+  intended.
+
 ## [2.8.0](https://github.com/RuiCostafrg/dotnet-crap/releases/tag/v2.8.0)
 
 ### Behavior changes to check before you upgrade
