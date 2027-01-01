@@ -737,6 +737,28 @@ pub(crate) struct Joined<'t> {
     misplaced: Vec<Range<usize>>,
 }
 
+/// Bounds within which no other group can adjust a node's span.
+/// Groups discovered in later trees may be out of order. In that case,
+/// or with an unclosed group, leave the full scan in place.
+fn placement_gaps(groups: &[Group]) -> impl Iterator<Item = Option<Range<usize>>> + '_ {
+    let ordered = groups
+        .iter()
+        .all(|g| !g.branches.is_empty() && g.start() < g.endif.end)
+        && groups
+            .windows(2)
+            .all(|pair| pair[0].start() < pair[1].start());
+    let mut left = 0;
+    groups.iter().enumerate().map(move |(i, group)| {
+        ordered.then(|| {
+            let right = groups.get(i + 1).map_or(usize::MAX, Group::start);
+            let gap = left..right;
+            // A nested group's #endif can precede its enclosing #endif.
+            left = left.max(group.endif.end);
+            gap
+        })
+    })
+}
+
 impl<'t> Joined<'t> {
     fn new(all: &'t Variants) -> Self {
         let mut joined = Self {
@@ -764,27 +786,12 @@ impl<'t> Joined<'t> {
                     .collect()
             })
             .collect();
-        // Groups discovered in later trees can be out of order or nested.
-        // Only use the neighbours as bounds when every group is disjoint.
-        let disjoint = all
-            .groups
-            .iter()
-            .all(|g| !g.branches.is_empty() && g.start() < g.endif.end)
-            && all
-                .groups
-                .windows(2)
-                .all(|pair| pair[0].endif.end <= pair[1].start());
-        for (i, group) in all.groups.iter().enumerate() {
+        for (group, gap) in all.groups.iter().zip(placement_gaps(&all.groups)) {
             // Never closed, so already invalid.
             if group.branches.is_empty() {
                 continue;
             }
             let range = group.start()..group.endif.end;
-            let gap = disjoint.then(|| {
-                let left = all.groups[..i].last().map_or(0, |g| g.endif.end);
-                let right = all.groups.get(i + 1).map_or(usize::MAX, Group::start);
-                left..right
-            });
             if joined.place(all, &parts, group, gap).is_none() {
                 joined.misplaced.push(range);
             }
@@ -822,7 +829,7 @@ impl<'t> Joined<'t> {
         // elsewhere in every tree.
         let span_of = |n: Node<'_>| {
             let (mut start, mut end) = (n.start_byte(), n.end_byte());
-            // Neither endpoint can move between the previous #endif and
+            // Neither endpoint can move between the furthest prior #endif and
             // the next #if. The current group never adjusts its own span.
             if gap
                 .as_ref()
@@ -1188,5 +1195,70 @@ impl<'t> Cursor<'t> {
                 below
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn variants(source: &str) -> Variants {
+        let mut parser = tree_sitter::Parser::new();
+        parser
+            .set_language(&tree_sitter_c_sharp::LANGUAGE.into())
+            .unwrap();
+        let tree = parser.parse(source, None).unwrap();
+        Variants::read(source, tree, true, |text| parser.parse(text, None))
+    }
+
+    #[test]
+    fn placement_resumes_after_the_outer_endif() {
+        let source = "class A {
+#if X
+#if Y
+void F() {}
+#endif
+#endif
+}
+class B {
+#if Z
+void G() {}
+#endif
+}
+";
+        let all = variants(source);
+        let outer_end = source.find("\n}\n").unwrap();
+        assert_eq!(
+            placement_gaps(&all.groups).collect::<Vec<_>>(),
+            [
+                Some(0..source.find("#if Y").unwrap()),
+                Some(outer_end..source.find("#if Z").unwrap()),
+                Some(outer_end..usize::MAX),
+            ]
+        );
+    }
+
+    #[test]
+    fn groups_discovered_out_of_order_or_left_open_use_the_full_scan() {
+        // The second tree discovers Y after the first has already seen Z.
+        let source = "class C {
+#if X
+void F() {}
+#else
+#if Y
+void G() {}
+#endif
+#endif
+#if Z
+void H() {}
+#endif
+}
+";
+        let all = variants(source);
+        assert!(all.groups[1].start() > all.groups[2].start());
+        assert!(placement_gaps(&all.groups).all(|gap| gap.is_none()));
+        let open = variants("class C {\n#if A\nvoid F() {}\n#endif\n#if B\n");
+        assert!(open.groups.iter().any(|g| g.branches.is_empty()));
+        assert!(placement_gaps(&open.groups).all(|gap| gap.is_none()));
     }
 }
