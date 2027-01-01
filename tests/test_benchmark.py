@@ -6,6 +6,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -499,13 +500,17 @@ class FakeBinaryTests(unittest.TestCase):
             common = ["--binary", str(fake), "--files", "1", "--warmup", "0", "--runs", "3"]
             self.assertEqual(self.run_main(*common, "--max-median-ms", "100000")[0], 0)
             self.assertEqual(self.run_main(*common, "--max-median-ms", "0.001")[0], 1)
-            # Only the last of two sets is over the limit.
-            slow, _ = fake_binary(tmp, small_files_report(),
-                                  f"case \"$*\" in *'--jobs 2'*) sleep 0.6 ;; esac\ncat '{tmp}/report.json'")
-            code, result = self.run_main("--binary", str(slow), "--baseline", str(slow), *common[2:],
-                                         "--candidate-args=--jobs 1", "--candidate-args=--jobs 2",
-                                         "--max-median-ms", "500")
-            self.assertEqual([entry["median_ms"] > 500 for entry in result["candidates"]], [False, True])
+            # Only the last of two sets is over the limit. Fixed times keep host load out of it.
+            measure = benchmark.run_measured
+
+            def timed(command, *args, **kwargs):
+                wall = 600.0 if "2" in command[-2:] else 1.0
+                return measure(command, *args, **kwargs)._replace(wall_ms=wall)
+
+            with patch.object(benchmark, "run_measured", timed):
+                code, result = self.run_main(*common, "--baseline", str(fake), "--candidate-args=--jobs 1",
+                                             "--candidate-args=--jobs 2", "--max-median-ms", "500")
+            self.assertEqual([entry["median_ms"] for entry in result["candidates"]], [1.0, 600.0])
             self.assertEqual(code, 1)
 
 
