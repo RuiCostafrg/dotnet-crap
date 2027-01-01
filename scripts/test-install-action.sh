@@ -287,7 +287,10 @@ cat > "$work/fake-crap" <<'FAKE_CRAP'
 for argument in "$@"; do printf '%s\n' "$argument" >> "$SCAN_CALLS"; done
 echo --- >> "$SCAN_CALLS"
 while [ $# -gt 0 ]; do
-  if [ "$1" = --output ]; then
+  # Like the real CLI, read no option after `--`.
+  if [ "$1" = -- ]; then
+    break
+  elif [ "$1" = --output ]; then
     if [ -n "${FAKE_REPORT_FILE:-}" ]; then
       cat "$FAKE_REPORT_FILE" > "$2"
     else
@@ -358,6 +361,13 @@ run_scan DOTNET_CRAP_ACTION_SARIF=true DOTNET_CRAP_ACTION_ARGS=$'--format\njson'
 [[ "$(cat "$work/github_output")" == "exit-code=2" ]] || fail "invalid scan input must publish exit-code=2"
 run_scan DOTNET_CRAP_ACTION_SARIF=true DOTNET_CRAP_ACTION_ARGS=$'--output=x' \
   && fail "--output with sarif was accepted" || true
+run_scan DOTNET_CRAP_ACTION_SARIF=true FAKE_REPORT_FILE="$work/report.json" \
+  DOTNET_CRAP_ACTION_ARGS=$'--root\nsrc with space\n--\n--output\n--format=x\n--root=other' \
+  || { cat "$work/scan.out" >&2; fail "paths spelled like options after -- were rejected"; }
+[[ "$(tail -n 6 "$work/scan_calls")" == $'src with space\n--\n--output\n--format=x\n--root=other\n---' ]] \
+  || fail "paths after -- must be passed unchanged"
+grep -qF 'src%20with%20space/Gauge.cs' "$(sed -n 's/^sarif-file=//p' "$work/github_output")" \
+  || fail "a path named --root=other after -- must not set the scan root"
 run_scan FAKE_STATUS=64 || fail "unexpected statuses should be recorded"
 [[ "$(cat "$work/github_output")" == "exit-code=2" ]] || fail "statuses above 1 must map to 2"
 echo "PASS scan: one argument per line, no shell evaluation, SARIF ordering, exit codes"

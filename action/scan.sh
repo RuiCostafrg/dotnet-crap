@@ -56,6 +56,8 @@ if [[ "$sarif" == true ]]; then
   previous=
   for arg in ${args[@]+"${args[@]}"}; do
     if [[ "$previous" == --root ]]; then scan_root=$arg; fi
+    # After `--`, every argument is a path, even one spelled like an option.
+    if [[ "$arg" == -- ]]; then break; fi
     previous=$arg
     case "$arg" in
       --root=*) scan_root=${arg#--root=} ;;
