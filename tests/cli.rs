@@ -1755,3 +1755,44 @@ fn deep_walk_respects_a_small_file_descriptor_limit() {
     assert!(result.status.success(), "{result:?}");
     assert!(fs::read_to_string(report).unwrap().contains("a.cs"));
 }
+
+#[test]
+fn directive_text_in_a_comment_does_not_hide_missing_coverage() {
+    let dir = tempfile::tempdir().unwrap();
+    let coverage = dir.path().join("cov.json");
+    // Line 5 has a point and line 12 has none. The second comment is in a
+    // branch that the grammar reads only on a later pass.
+    for (first, second) in [
+        ("ordinary", "ordinary"),
+        ("#line 100", "ordinary"),
+        ("#if FOO", "ordinary"),
+        ("#endif", "ordinary"),
+        ("ordinary", "#line 100"),
+    ] {
+        let source = format!("/*\n{first}\n*/\nclass C {{ int F(int x) {{\n x++;\n#if A\n#else\n/*\n{second}\n*/\n#endif\n return x;\n}} }}\n");
+        fs::write(dir.path().join("a.cs"), &source).unwrap();
+        let hash = hex::encode(Sha256::digest(&source));
+        fs::write(
+            &coverage,
+            format!(
+                r#"{{"version":1,"files":{{"a.cs":{{"sha256":"{hash}","lines":{{"5":1}}}}}}}}"#
+            ),
+        )
+        .unwrap();
+        let args = [
+            "--coverage",
+            coverage.to_str().unwrap(),
+            "--require-coverage",
+            "--format",
+            "json",
+        ];
+        let output = run(dir.path(), &args);
+        assert_eq!(output.status.code(), Some(1), "{source}");
+        let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(
+            report["functions"][0]["unevidenced_lines"],
+            serde_json::json!([12])
+        );
+        assert_eq!(report["functions"][0]["coverage"], 0.5);
+    }
+}
