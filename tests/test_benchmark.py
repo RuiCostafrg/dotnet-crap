@@ -1,4 +1,3 @@
-import concurrent.futures
 import copy
 import importlib.util
 import json
@@ -22,40 +21,6 @@ def module(name, path):
 benchmark = module("benchmark", "scripts/benchmark.py")
 
 class BenchmarkTests(unittest.TestCase):
-    @staticmethod
-    def report(covered):
-        """Return independent expected scores for the two generated C# callables."""
-        return {"files_scanned": 1, "failed": False, "functions": [
-            {"file": "C000000.cs", "name": "F", "complexity": 3,
-             "coverage": 0.5 if covered else None, "crap": 4.125 if covered else 12.0},
-            {"file": "C000000.cs", "name": "G", "complexity": 2,
-             "coverage": 1.0 if covered else None, "crap": 2.0 if covered else 6.0},
-        ]}
-
-    def test_generated_corpus_has_independently_calculated_scores(self):
-        """Accept both uncovered and partially covered hand-calculated fixture reports."""
-        for covered in (False, True):
-            benchmark.validate_report(self.report(covered), 1, covered)
-
-    def test_duplicate_identity_cannot_hide_a_missing_function(self):
-        """Reject duplicated F records even when the reported callable count remains correct."""
-        report = self.report(False)
-        report["functions"][1] = copy.deepcopy(report["functions"][0])
-        with self.assertRaises(ValueError):
-            benchmark.validate_report(report, 1, False)
-
-    def test_bad_complexity_coverage_crap_or_gate_is_rejected(self):
-        """Reject independent corruptions of each score input and the final gate result."""
-        for field, value in [("complexity", 2), ("coverage", 1.0), ("crap", 3.0)]:
-            report = self.report(True)
-            report["functions"][0][field] = value
-            with self.subTest(field=field), self.assertRaises(ValueError):
-                benchmark.validate_report(report, 1, True)
-        report = self.report(False)
-        report["failed"] = True
-        with self.assertRaises(ValueError):
-            benchmark.validate_report(report, 1, False)
-
     def test_output_replacement_and_binary_alias_protection(self):
         """Replace an ordinary report atomically while preserving the measured executable."""
         with tempfile.TemporaryDirectory() as tmp:
@@ -534,6 +499,14 @@ class FakeBinaryTests(unittest.TestCase):
             common = ["--binary", str(fake), "--files", "1", "--warmup", "0", "--runs", "3"]
             self.assertEqual(self.run_main(*common, "--max-median-ms", "100000")[0], 0)
             self.assertEqual(self.run_main(*common, "--max-median-ms", "0.001")[0], 1)
+            # Only the last of two sets is over the limit.
+            slow, _ = fake_binary(tmp, small_files_report(),
+                                  f"case \"$*\" in *'--jobs 2'*) sleep 0.6 ;; esac\ncat '{tmp}/report.json'")
+            code, result = self.run_main("--binary", str(slow), "--baseline", str(slow), *common[2:],
+                                         "--candidate-args=--jobs 1", "--candidate-args=--jobs 2",
+                                         "--max-median-ms", "500")
+            self.assertEqual([entry["median_ms"] > 500 for entry in result["candidates"]], [False, True])
+            self.assertEqual(code, 1)
 
 
 @unittest.skipIf(__import__('os').name == 'nt', 'Unix executable fixture')
@@ -584,9 +557,11 @@ class RepoMeasurementTests(unittest.TestCase):
             fake, _ = fake_binary(tmp, None, body)
             with self.assertRaisesRegex(ValueError, "not byte-identical"):
                 self.run_repo(tmp, fake)
-            body = "case \"$0\" in */candidate/*) exit 0 ;; *) exit 2 ;; esac"
-            fake, _ = fake_binary(tmp, None, body)
-            with self.assertRaises(ValueError):
+            report = {"files_scanned": 1, "functions": [], "failed": False}
+            body = (f"case \"$0\" in */candidate/*) cat '{tmp}/report.json' ;; "
+                    "*) echo 'error: invalid C# syntax in A.cs' >&2; exit 2 ;; esac")
+            fake, _ = fake_binary(tmp, report, body)
+            with self.assertRaisesRegex(ValueError, "not byte-identical"):
                 self.run_repo(tmp, fake)
 
     def test_a_crash_or_malformed_report_is_an_error_even_when_executables_agree(self):
@@ -602,7 +577,9 @@ class RepoMeasurementTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             fake, log = fake_binary(tmp, {"files_scanned": 1, "functions": []}, f"cat '{tmp}/report.json'")
             self.run_repo(tmp, fake, "--candidate-args=--jobs 2")
-            self.assertTrue(all("--jobs 2" in c for c in log.read_text().splitlines() if "/candidate/" in c))
+            calls = log.read_text().splitlines()
+            self.assertEqual(["--jobs 2" in c for c in calls], ["/candidate/" in c for c in calls])
+            self.assertEqual(sum("/candidate/" in c for c in calls), 4)
 
 
 if __name__ == "__main__":

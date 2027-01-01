@@ -345,9 +345,12 @@ fn baseline_schema_agrees_with_the_loader() {
         e[key] = value;
         json!({"version": 1, "threshold": 10.0, "entries": [e]})
     };
+    let mut without_coverage = entry();
+    without_coverage.as_object_mut().unwrap().remove("coverage");
     agree(
         "baseline",
         &[
+            json!({"version": 1, "threshold": 10, "entries": [without_coverage]}),
             json!({"version": 1, "threshold": 10, "entries": []}),
             json!({"version": 1, "threshold": 10.5, "entries": [entry()]}),
             with("coverage", json!(0.5)),

@@ -119,7 +119,9 @@ fn encoding_paths_and_terminal_controls() {
             .args(["--root", dir.path().to_str().unwrap()])
             .output()
             .unwrap();
+        assert!(output.status.success());
         assert!(!output.stdout.contains(&0x1b));
+        assert!(String::from_utf8_lossy(&output.stdout).contains(r"escape\u{1b}.cs"));
     }
 }
 

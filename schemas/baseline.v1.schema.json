@@ -24,7 +24,7 @@
           "coverage": { "type": ["number", "null"], "description": "Coverage fraction when written; null without evidence." },
           "crap": { "type": "number", "description": "CRAP score when written." }
         },
-        "required": ["file", "kind", "scope", "signature", "occurrence", "fingerprint", "line", "complexity", "coverage", "crap"],
+        "required": ["file", "kind", "scope", "signature", "occurrence", "fingerprint", "line", "complexity", "crap"],
         "additionalProperties": false
       }
     }

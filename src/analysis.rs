@@ -505,8 +505,7 @@ impl CoverageIndex {
 }
 
 /// Sort and merge excluded line intervals into disjoint ascending ranges.
-fn merge_ranges(ranges: Vec<(usize, usize)>) -> Vec<(usize, usize)> {
-    let mut ranges = ranges;
+fn merge_ranges(mut ranges: Vec<(usize, usize)>) -> Vec<(usize, usize)> {
     ranges.sort_unstable();
     let mut merged: Vec<(usize, usize)> = Vec::new();
     for (start, end) in ranges {
@@ -1404,12 +1403,7 @@ mod tests {
 
     /// Run the actual collector with deliberately small independent resource limits.
     fn collect_with_limits(source: &str, traversal: usize, scoring: usize) -> Result<Vec<Item>> {
-        let mut parser = TsParser::new();
-        parser
-            .set_language(&tree_sitter_c_sharp::LANGUAGE.into())
-            .unwrap();
-        let tree = parser.parse(source, None).unwrap();
-        assert!(!tree.root_node().has_error());
+        let tree = parse(source);
         let mut items = Vec::new();
         collect(
             &KindTable::new(&csharp()),
@@ -1805,12 +1799,7 @@ class C<T> {
 
     /// Run the collector against native coverage points for one source file.
     fn collect_with_coverage(source: &str, points: &[(usize, u64)]) -> Vec<Item> {
-        let mut parser = TsParser::new();
-        parser
-            .set_language(&tree_sitter_c_sharp::LANGUAGE.into())
-            .unwrap();
-        let tree = parser.parse(source, None).unwrap();
-        assert!(!tree.root_node().has_error());
+        let tree = parse(source);
         let coverage = CoverageIndex::new(points.iter().copied());
         let mut items = Vec::new();
         let traversal = collect(

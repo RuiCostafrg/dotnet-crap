@@ -404,7 +404,9 @@ fn threshold_empty_missing_coverage_and_input_errors() {
     assert!(run(dir.path(), &[]).status.success());
     assert_eq!(run(dir.path(), &["--fail-on-empty"]).status.code(), Some(1));
     fs::write(dir.path().join("a.cs"), "class A { int F()=>1; }").unwrap();
-    assert!(run(dir.path(), &["--threshold", "2"]).status.success());
+    assert!(run(dir.path(), &["--threshold", "2", "--fail-on-score"])
+        .status
+        .success());
     assert_eq!(
         run(dir.path(), &["--threshold", "1.999", "--fail-on-score"])
             .status
@@ -492,19 +494,31 @@ fn rejects_duplicate_and_invalid_coverage() {
     let dir = tempfile::tempdir().unwrap();
     fs::write(dir.path().join("a.cs"), "class A { int F()=>1; }").unwrap();
     let path = dir.path().join("cov.json");
-    for text in [
-        r#"{"version":1,"files":{"a.cs":{"sha256":"0000000000000000000000000000000000000000000000000000000000000000","lines":{"1":0,"1":1}}}}"#,
-        r#"{"version":2,"files":{}}"#,
-        r#"{"version":1,"files":{},"extra":true}"#,
-        r#"{"version":1,"files":{"../a.cs":{"sha256":"bad","lines":{}}}}"#,
+    // The hash matches, so each document has only the one fault it names.
+    let hash = hex::encode(Sha256::digest(b"class A { int F()=>1; }"));
+    let entry = |name: &str, lines: &str| {
+        format!(r#"{{"version":1,"files":{{"{name}":{{"sha256":"{hash}","lines":{lines}}}}}}}"#)
+    };
+    for (text, expected) in [
+        (
+            entry("a.cs", r#"{"1":0,"1":1}"#),
+            "duplicate coverage map key",
+        ),
+        (
+            r#"{"version":2,"files":{}}"#.into(),
+            "unsupported coverage version",
+        ),
+        (
+            r#"{"version":1,"files":{},"extra":true}"#.into(),
+            "unknown field `extra`",
+        ),
+        (entry("../a.cs", "{}"), "invalid coverage entry: ../a.cs"),
     ] {
-        fs::write(&path, text).unwrap();
-        assert_eq!(
-            run(dir.path(), &["--coverage", path.to_str().unwrap()])
-                .status
-                .code(),
-            Some(2)
-        );
+        fs::write(&path, &text).unwrap();
+        let output = run(dir.path(), &["--coverage", path.to_str().unwrap()]);
+        assert_eq!(output.status.code(), Some(2), "{text}");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(stderr.contains(expected), "{text}: {stderr}");
     }
 }
 #[test]
@@ -655,7 +669,7 @@ fn config_dir(config: &str) -> tempfile::TempDir {
 fn config_threshold_is_applied_and_cli_overrides_it() {
     // The only function scores 12 uncovered.
     let dir = config_dir(r#"{"version":1,"threshold":20}"#);
-    assert_eq!(run(dir.path(), &[]).status.code(), Some(0));
+    assert_eq!(run(dir.path(), &["--fail-on-score"]).status.code(), Some(0));
     assert_eq!(
         run(dir.path(), &["--threshold", "5", "--fail-on-score"])
             .status
@@ -665,7 +679,9 @@ fn config_threshold_is_applied_and_cli_overrides_it() {
     let dir = config_dir(r#"{"version":1,"threshold":5}"#);
     assert_eq!(run(dir.path(), &["--fail-on-score"]).status.code(), Some(1));
     assert_eq!(
-        run(dir.path(), &["--threshold", "20"]).status.code(),
+        run(dir.path(), &["--threshold", "20", "--fail-on-score"])
+            .status
+            .code(),
         Some(0)
     );
 }
@@ -931,12 +947,9 @@ fn explicit_config_is_used_over_the_root_file() {
     let dir = config_dir(r#"{"version":1,"threshold":1}"#);
     let other = dir.path().join("other.json");
     fs::write(&other, r#"{"version":1,"threshold":50}"#).unwrap();
-    assert_eq!(
-        run(dir.path(), &["--config", other.to_str().unwrap()])
-            .status
-            .code(),
-        Some(0)
-    );
+    assert_eq!(run(dir.path(), &["--fail-on-score"]).status.code(), Some(1));
+    let args = ["--config", other.to_str().unwrap(), "--fail-on-score"];
+    assert_eq!(run(dir.path(), &args).status.code(), Some(0));
 }
 
 #[test]

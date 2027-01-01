@@ -16,7 +16,6 @@ include = ["packaging/licenses/musl-COPYRIGHT"]
 install-path = "~/.local/bin"
 # A GitHub repo to push Homebrew formulas to
 tap = "RuiCostafrg/homebrew-tap"
-# Post-announce jobs to run in CI
 # The release workflow is hand-maintained to isolate build and publishing tokens.
 allow-dirty = ["ci"]
 # Which actions to run on pull requests
