@@ -1389,9 +1389,16 @@ mod tests {
         };
         assert_eq!(visible(&text(&at), &[]), ["x"]);
         assert_eq!(resolve(&text(&over), &set(&[])), None);
-        for directive in ["#if", "#elif", "#define", "#undef"] {
-            let text = format!("#if A\n#endif\n#if false\n#endif\n{directive} {over}\n#endif\n");
-            assert_eq!(resolve(&text, &set(&[])), None, "{directive}");
+        for (before, after) in [
+            ("#if ", "\n#endif\n"),
+            ("#if A\n#elif ", "\n#endif\n"),
+            ("#define ", "\n"),
+            ("#undef ", "\n"),
+        ] {
+            // Only the length differs, so only the length can decide.
+            let resolved = |symbol: &str| resolve(&format!("{before}{symbol}{after}"), &set(&[]));
+            assert!(resolved(&at).is_some(), "{before}");
+            assert_eq!(resolved(&over), None, "{before}");
         }
         // Over-long names decline in inactive text too.
         let inactive = format!("#if false\n#define {over}\n#endif\n");

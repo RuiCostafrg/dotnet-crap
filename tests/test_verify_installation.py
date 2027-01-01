@@ -97,7 +97,6 @@ class ChecksumTests(unittest.TestCase):
 
     def test_parse_rejects_malformed(self):
         good = hashlib.sha256(b'x').hexdigest()
-        good = hashlib.sha256(b'x').hexdigest()
         bad_name = 'dotnet-crap-x.tar.xz'
         for text, name in [
             (f'{good} other-name\n', bad_name),

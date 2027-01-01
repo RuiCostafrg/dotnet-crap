@@ -459,7 +459,6 @@ mod tests {
     use super::*;
 
     /// A current callable with the given identity, fingerprint and score.
-    #[allow(clippy::too_many_arguments)]
     fn item(
         file: &str,
         scope: &str,

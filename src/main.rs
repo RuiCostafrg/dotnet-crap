@@ -81,7 +81,7 @@ struct Args {
     #[arg(long, overrides_with = "fail_on_empty")]
     no_fail_on_empty: bool,
     /// Worker threads for scanning [default: available parallelism]
-    #[arg(long, value_name = "N", value_parser = parse_jobs)]
+    #[arg(long, value_name = "N", value_parser = parse_count)]
     jobs: Option<NonZeroUsize>,
     /// Conditional compilation symbol for files that do not parse as written
     /// (repeatable; comma- or semicolon-separated lists are accepted)
@@ -160,10 +160,6 @@ fn parse_report(value: &str) -> std::result::Result<(ReportFormat, PathBuf), Str
     Ok((format, PathBuf::from(path)))
 }
 
-/// Parse a worker count, rejecting zero and non-numbers with one clear message.
-fn parse_jobs(value: &str) -> std::result::Result<NonZeroUsize, String> {
-    parse_count(value)
-}
 /// Parse a positive count, rejecting zero and non-numbers with one clear message.
 fn parse_count(value: &str) -> std::result::Result<NonZeroUsize, String> {
     value
@@ -211,7 +207,7 @@ struct CollectArgs {
     #[arg(long, value_name = "DIR")]
     reports_dir: Option<PathBuf>,
     /// Worker threads for scanning sources [default: available parallelism]
-    #[arg(long, value_name = "N", value_parser = parse_jobs)]
+    #[arg(long, value_name = "N", value_parser = parse_count)]
     jobs: Option<NonZeroUsize>,
     /// Conditional compilation symbol for files that do not parse as written
     /// (repeatable; comma- or semicolon-separated lists are accepted)

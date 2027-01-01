@@ -207,7 +207,7 @@ fn grammar_gaps_are_rewritten_and_scored_as_written() {
         .replace("string and ?", "string an_ ?");
     let other = tree(&[("C.cs", &rewritten)]);
     let (as_written, as_rewritten) = (fingerprints(dir.path()), fingerprints(other.path()));
-    assert_eq!(as_written.len(), 2);
+    assert_eq!((as_written.len(), as_rewritten.len()), (2, 2));
     assert!(as_written.iter().zip(&as_rewritten).all(|(a, b)| a != b));
     let output = cli(dir.path(), &[]);
     assert_eq!(

@@ -133,8 +133,6 @@ def kill_process_group(proc: subprocess.Popen) -> None:
     """Kill the timed process and every process in its group."""
     try:
         os.killpg(proc.pid, signal.SIGKILL)
-    except (ProcessLookupError, PermissionError):
-        proc.kill()
     except OSError:
         proc.kill()
 

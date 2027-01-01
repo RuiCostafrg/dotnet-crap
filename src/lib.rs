@@ -283,16 +283,16 @@ pub use report::{
     SkippedFile, TextSort, TextView,
 };
 pub(crate) use source::decode_source;
-/// Strict Cobertura line-evidence importer.
 mod branches;
+/// Strict Cobertura line-evidence importer.
 pub mod cobertura;
 /// Explicit trusted-process collection, separate from pure scanning.
 pub mod collector;
-/// Safe publication of rendered scan reports.
 pub mod config;
 /// Typed library errors.
 pub mod error;
 mod filtered_json;
+/// Safe publication of rendered scan reports.
 pub mod output;
 mod sarif;
 pub use error::{Error, ErrorKind, Result};
@@ -1130,18 +1130,18 @@ mod tests {
     #[test]
     fn bytes_in_flight_stay_within_the_bound_with_several_large_files() {
         let dir = tempfile::tempdir().unwrap();
+        // Every large file exceeds this floor, so each one must parse alone.
+        let floor = 4096;
         let mut largest = 0;
         for i in 0..6 {
             let text = class_with(&format!("L{i}"), 200 + 40 * i);
+            assert!(text.len() > floor);
             largest = largest.max(text.len());
             fs::write(dir.path().join(format!("large{i}.cs")), text).unwrap();
         }
         for i in 0..20 {
             fs::write(dir.path().join(format!("small{i:02}.cs")), OK).unwrap();
         }
-        // Every large file exceeds this floor, so each one must parse alone.
-        let floor = 4096;
-        assert!(largest > floor && 200 * 45 > floor);
         let sequential = scan(&options(dir.path(), 1)).unwrap();
         for jobs in [2, 4, 8] {
             let budget = par::ByteBudget::new(floor);

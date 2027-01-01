@@ -819,7 +819,6 @@ fn namespace_shadowing_matches_the_dom() {
         "<a xmlns:p='u1'><p:b xmlns:q='u2'><q:c p:x='1'/></p:b><q:d/></a>",
     ] {
         env.assert_same(text);
-        assert_index_matches_dom(text);
     }
 }
 

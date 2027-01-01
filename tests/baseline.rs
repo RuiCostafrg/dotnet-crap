@@ -298,7 +298,8 @@ fn an_existing_baseline_is_never_silently_rewritten() {
     assert_eq!(names, ["A.cs", "baseline.json"]);
     // Rewriting unchanged code gives identical bytes.
     let again = fs::read(p.baseline()).unwrap();
-    p.run(&[args[0], args[1], "--overwrite-baseline"]);
+    let rewritten = p.run(&[args[0], args[1], "--overwrite-baseline"]);
+    assert_eq!(code(&rewritten), 0);
     assert_eq!(fs::read(p.baseline()).unwrap(), again);
 }
 
@@ -446,7 +447,9 @@ fn unusable_baselines_and_flag_combinations_are_input_errors() {
     assert_eq!(code(&p.compare(&[])), 2);
     // A baseline cannot be a C# source, and `--write-baseline` cannot overwrite one.
     let cs = p.root().join("B.cs");
-    assert_eq!(code(&p.run(&["--baseline", cs.to_str().unwrap()])), 2);
+    let output = p.run(&["--baseline", cs.to_str().unwrap()]);
+    assert_eq!(code(&output), 2);
+    assert!(stderr(&output).contains("baseline cannot be a C# source file"));
     let output = p.run(&[
         "--write-baseline",
         cs.to_str().unwrap(),
