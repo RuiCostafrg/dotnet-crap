@@ -34,6 +34,9 @@ const XMLNS_URI: &str = "http://www.w3.org/2000/xmlns/";
 /// roxmltree refuses to intern more distinct (prefix, URI) pairs than this,
 /// counting its predeclared `xml` binding.
 const MAX_NAMESPACES: usize = u16::MAX as usize;
+/// Start tags with more attributes than this look for duplicates in a set, as
+/// comparing every pair is quadratic. The recorded reports have at most nine.
+const MAX_SCANNED_ATTRIBUTES: usize = 32;
 
 /// One markup event. Values are raw slices of the report.
 pub(super) enum Token<'a> {
@@ -393,13 +396,22 @@ impl<'a> Checker<'a> {
         if self.attributes.len() > u16::MAX as usize {
             return Err(Malformed);
         }
-        // Reject two attributes with one expanded name, without allocating:
-        // URIs are compared only when local names already match.
-        for (index, &(prefix, local)) in self.attributes.iter().enumerate() {
-            let uri = self.attribute_namespace(prefix)?;
-            for &(seen_prefix, seen_local) in &self.attributes[..index] {
-                if seen_local == local && self.attribute_namespace(seen_prefix)? == uri {
+        // Reject two attributes with one expanded name.
+        if self.attributes.len() > MAX_SCANNED_ATTRIBUTES {
+            let mut seen = HashSet::with_capacity(self.attributes.len());
+            for &(prefix, local) in &self.attributes {
+                if !seen.insert((local, self.attribute_namespace(prefix)?)) {
                     return Err(Malformed);
+                }
+            }
+        } else {
+            // Without allocating: URIs are compared only when local names already match.
+            for (index, &(prefix, local)) in self.attributes.iter().enumerate() {
+                let uri = self.attribute_namespace(prefix)?;
+                for &(seen_prefix, seen_local) in &self.attributes[..index] {
+                    if seen_local == local && self.attribute_namespace(seen_prefix)? == uri {
+                        return Err(Malformed);
+                    }
                 }
             }
         }
