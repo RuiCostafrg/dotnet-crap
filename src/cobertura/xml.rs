@@ -34,6 +34,8 @@ const XMLNS_URI: &str = "http://www.w3.org/2000/xmlns/";
 /// roxmltree refuses to intern more distinct (prefix, URI) pairs than this,
 /// counting its predeclared `xml` binding.
 const MAX_NAMESPACES: usize = u16::MAX as usize;
+/// The number of [`XML_URI`] in `Checker::uris`.
+const XML_URI_ID: usize = 0;
 /// Start tags with more attributes than this look for duplicates in a set, as
 /// comparing every pair is quadratic. The recorded reports have at most nine.
 const MAX_SCANNED_ATTRIBUTES: usize = 32;
@@ -178,7 +180,8 @@ pub(super) fn check(text: &str, nodes_limit: u32) -> Res<Index<'_>> {
         namespaces: Vec::new(),
         latest: HashMap::new(),
         own_namespaces: 0,
-        interned: HashSet::from([(Some(XML_PREFIX), Cow::Borrowed(XML_URI))]),
+        uris: HashMap::from([(Cow::Borrowed(XML_URI), XML_URI_ID)]),
+        interned: HashSet::from([(Some(XML_PREFIX), XML_URI_ID)]),
         root_seen: false,
         index: Index::default(),
     };
@@ -212,7 +215,8 @@ struct Open<'a> {
 /// One in-scope namespace declaration.
 struct Declaration<'a> {
     name: Option<&'a str>,
-    uri: Cow<'a, str>,
+    /// Its URI's number in `Checker::uris`.
+    uri: usize,
     /// The declaration of the same prefix it shadows, restored when it goes out of scope.
     shadows: Option<usize>,
 }
@@ -235,8 +239,10 @@ struct Checker<'a> {
     latest: HashMap<&'a str, usize>,
     /// Where the pending start tag's own declarations start.
     own_namespaces: usize,
+    /// A number for each distinct URI, so that only declarations hash a URI.
+    uris: HashMap<Cow<'a, str>, usize>,
     /// Distinct declarations, as roxmltree interns them.
-    interned: HashSet<(Option<&'a str>, Cow<'a, str>)>,
+    interned: HashSet<(Option<&'a str>, usize)>,
     root_seen: bool,
     index: Index<'a>,
 }
@@ -274,23 +280,20 @@ impl<'a> Checker<'a> {
     }
 
     fn intern(&mut self, name: Option<&'a str>, uri: Cow<'a, str>) -> Res<()> {
-        let key = (name, uri);
-        if !self.interned.contains(&key) {
-            if self.interned.len() > MAX_NAMESPACES {
-                return Err(Malformed);
-            }
-            self.interned.insert(key.clone());
+        let next = self.uris.len();
+        let uri = *self.uris.entry(uri).or_insert(next);
+        if self.interned.insert((name, uri)) && self.interned.len() > MAX_NAMESPACES + 1 {
+            return Err(Malformed);
         }
-        let (name, uri) = key;
         let shadows = name.and_then(|name| self.latest.insert(name, self.namespaces.len()));
         self.namespaces.push(Declaration { name, uri, shadows });
         Ok(())
     }
 
-    fn lookup(&self, prefix: &str) -> Option<&str> {
+    fn lookup(&self, prefix: &str) -> Option<usize> {
         self.latest
             .get(prefix)
-            .map(|&index| self.namespaces[index].uri.as_ref())
+            .map(|&index| self.namespaces[index].uri)
     }
 
     /// Drop the declarations from `len` on, restoring the ones they shadowed.
@@ -382,10 +385,10 @@ impl<'a> Checker<'a> {
         Ok(())
     }
 
-    /// The namespace URI of an attribute prefix; unprefixed attributes have none.
-    fn attribute_namespace(&self, prefix: &str) -> Res<Option<&str>> {
+    /// The number of an attribute prefix's namespace URI; unprefixed attributes have none.
+    fn attribute_namespace(&self, prefix: &str) -> Res<Option<usize>> {
         match prefix {
-            XML_PREFIX => Ok(Some(XML_URI)),
+            XML_PREFIX => Ok(Some(XML_URI_ID)),
             "" => Ok(None),
             _ => self.lookup(prefix).map(Some).ok_or(Malformed),
         }
@@ -405,7 +408,7 @@ impl<'a> Checker<'a> {
                 }
             }
         } else {
-            // Without allocating: URIs are compared only when local names already match.
+            // Without allocating: prefixes are looked up again only when local names match.
             for (index, &(prefix, local)) in self.attributes.iter().enumerate() {
                 let uri = self.attribute_namespace(prefix)?;
                 for &(seen_prefix, seen_local) in &self.attributes[..index] {

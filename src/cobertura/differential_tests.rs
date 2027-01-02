@@ -586,6 +586,8 @@ fn duplicate_attributes_in_wide_tags_fail_identically() {
             ("x:b='' x:b=''", true),
             ("x:b='' y:b=''", true),
             ("b='' unknown:b=''", true),
+            ("xml:b='' x:b=''", false),
+            ("xml:b='' xml:b=''", true),
         ] {
             let (first, second) = pair.split_once(' ').unwrap();
             let text = format!("<coverage {xmlns} {first}{fill} {second}><packages/></coverage>");
