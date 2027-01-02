@@ -60,21 +60,29 @@ fn is(node: Node<'_>, source: &[u8], text: &str) -> bool {
     !node.is_named() && &source[node.byte_range()] == text.as_bytes()
 }
 
-/// Whether the `async` that ends at `at` is a name, not the modifier. The
-/// modifier comes before a word (another modifier, a type, `delegate` or a
-/// parameter) or a `(`; a name can come before an operator or a closing token.
-/// Error recovery may split or skip those, so this reads the text.
-fn async_is_name(source: &[u8], at: usize) -> bool {
-    let mut rest = source[at..].trim_ascii_start();
+/// `text` from its first byte outside blanks and comments, or `None` when a
+/// comment has no end.
+fn skip_blanks_and_comments(text: &[u8]) -> Option<&[u8]> {
+    let mut rest = text.trim_ascii_start();
     while let [b'/', kind @ (b'/' | b'*'), body @ ..] = rest {
         let end = if *kind == b'/' {
             body.iter().position(|b| matches!(b, b'\r' | b'\n'))
         } else {
             body.windows(2).position(|w| w == b"*/").map(|i| i + 2)
-        };
-        let Some(end) = end else { return false };
+        }?;
         rest = body[end..].trim_ascii_start();
     }
+    Some(rest)
+}
+
+/// Whether the `async` that ends at `at` is a name, not the modifier. The
+/// modifier comes before a word (another modifier, a type, `delegate` or a
+/// parameter) or a `(`; a name can come before an operator or a closing token.
+/// Error recovery may split or skip those, so this reads the text.
+fn async_is_name(source: &[u8], at: usize) -> bool {
+    let Some(rest) = skip_blanks_and_comments(&source[at..]) else {
+        return false;
+    };
     let word = rest
         .iter()
         .take_while(|b| b.is_ascii_alphanumeric() || **b == b'_' || !b.is_ascii())
@@ -84,7 +92,9 @@ fn async_is_name(source: &[u8], at: usize) -> bool {
             .first()
             .is_some_and(|b| b".,;:?!=<>+-*/%&|^)]}[".contains(b)),
         // Only a `with` expression: a type named `with` has a name after it.
-        b"with" => rest[word..].trim_ascii_start().starts_with(b"{"),
+        b"with" => {
+            skip_blanks_and_comments(&rest[word..]).is_some_and(|after| after.starts_with(b"{"))
+        }
         // Reserved words, so never a type or a parameter.
         word => [&b"is"[..], b"as", b"switch", b"in"].contains(&word),
     }
@@ -263,6 +273,10 @@ mod tests {
                 "var x = async with { Y = 1 };",
                 "var x = asyn_ with { Y = 1 };",
             ),
+            (
+                "var x = async with /* . */ // .\n { Y = 1 };",
+                "var x = asyn_ with /* . */ // .\n { Y = 1 };",
+            ),
         ] {
             let wrap = |body: &str| format!("class C {{ async Task M() {{ {body} }} }}");
             assert_eq!(fixed(&wrap(text)), Some(wrap(expected)));
@@ -316,6 +330,7 @@ mod tests {
             "async /* . */ void M() { }",
             "async // .\n void M() { }",
             "async isolated M() { } async @is M() { } async with M() { }",
+            "async with /* { */ M() { }",
             // Not a token.
             "string M() => \"async.X\" + $\"async.{x}async\"; // async.X",
         ] {
