@@ -570,6 +570,33 @@ fn too_many_attributes_fail_before_duplicate_checks() {
         .contains("too many attributes"));
 }
 
+/// Duplicates are found by pairwise comparison in narrow tags and by a set in
+/// wide ones. Both must agree with the DOM on either side of the switch.
+#[test]
+fn duplicate_attributes_in_wide_tags_fail_identically() {
+    let env = Env::new();
+    let xmlns = "xmlns:x='urn:x' xmlns:y='urn:x' xmlns:z='urn:z'";
+    for filler in [0, 29, 30, 31, 32, 33, 300] {
+        let fill: String = (0..filler).map(|i| format!(" a{i}=''")).collect();
+        for (pair, duplicate) in [
+            ("b='' c=''", false),
+            ("b='' b=''", true),
+            ("b='' x:b=''", false),
+            ("x:b='' z:b=''", false),
+            ("x:b='' x:b=''", true),
+            ("x:b='' y:b=''", true),
+            ("b='' unknown:b=''", true),
+            ("xml:b='' x:b=''", false),
+            ("xml:b='' xml:b=''", true),
+        ] {
+            let (first, second) = pair.split_once(' ').unwrap();
+            let text = format!("<coverage {xmlns} {first}{fill} {second}><packages/></coverage>");
+            env.assert_same(&text);
+            assert_eq!(xml::check(&text, u32::MAX).is_err(), duplicate, "{text}");
+        }
+    }
+}
+
 #[test]
 fn hostile_inputs_fail_identically() {
     let env = Env::new();
