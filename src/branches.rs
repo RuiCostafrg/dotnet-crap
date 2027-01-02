@@ -1313,7 +1313,10 @@ void H() {}
     fn open_or_ambiguous_groups_use_the_full_scan() {
         let open = variants("class C {\n#if A\nvoid F() {}\n#endif\n#if B\n");
         assert!(open.groups.iter().any(|g| g.branches.is_empty()));
-        assert!(placement_gaps(&open.groups).all(|gap| gap.is_none()));
+        assert_eq!(
+            placement_gaps(&open.groups).collect::<Vec<_>>(),
+            vec![None; open.groups.len()]
+        );
 
         let group = |start: usize, end: usize| Group {
             branches: vec![Branch {
