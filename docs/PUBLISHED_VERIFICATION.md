@@ -10,12 +10,12 @@ version without `v` and a full lowercase 40-character expected source SHA.
 There is no moving `latest` or candidate-artifact fallback.
 
 Once the GitHub release exists, set the version and full tagged commit SHA.
-The values below are for v2.8.0. Replace both with the release you are verifying,
+The values below are for v2.9.0. Replace both with the release you are verifying,
 then run `verify-release.yml`.
 
 ```sh
-release_version=2.8.0
-release_source_sha=c82864614c86ed140a85c660128fe5ccf0e94322
+release_version=2.9.0
+release_source_sha=4c630a7f3c3777a9d75e9ac881346aab81a259a4
 gh workflow run verify-release.yml --repo RuiCostafrg/dotnet-crap --ref main \
   -f version="$release_version" -f source-sha="$release_source_sha"
 ```
@@ -111,6 +111,24 @@ The main Python contract suite runs on PRs and includes these tests. Offline
 tests exercise input validation, provenance command restrictions and rejection,
 checksum tampering and installed-byte identity. They do not replace
 live verification of GitHub or the tap.
+
+## v2.9.0 verification
+
+Version 2.9.0 was built by release run
+[53203051789](https://github.com/RuiCostafrg/dotnet-crap/actions/runs/53203051789),
+staged by `publish-nuget.yml` run
+[53205481461](https://github.com/RuiCostafrg/dotnet-crap/actions/runs/53205481461)
+from source `4c630a7f3c3777a9d75e9ac881346aab81a259a4` and promoted by the owner.
+The Homebrew sync run
+[53205646315](https://github.com/RuiCostafrg/homebrew-tap/actions/runs/53205646315)
+was dispatched manually and opened the
+[formula update](https://github.com/RuiCostafrg/homebrew-tap/pull/68), which
+merged after its archive hashes matched the release assets and installation
+checks passed.
+
+Published verification run
+[53275766018](https://github.com/RuiCostafrg/dotnet-crap/actions/runs/53275766018)
+passed all 24 jobs on the first attempt.
 
 ## v2.8.0 verification
 
@@ -304,18 +322,18 @@ NuGet.org on all five tool RIDs, and the GitHub Action.
 ## Install the authenticated NuGet package locally
 
 To install the exact bytes built by the release workflow instead, download
-`dotnet-crap.2.8.0.nupkg` from the
-[v2.8.0 GitHub release](https://github.com/RuiCostafrg/dotnet-crap/releases/tag/v2.8.0)
-and save it as `./download/dotnet-crap.2.8.0.nupkg`. The commands below
+`dotnet-crap.2.9.0.nupkg` from the
+[v2.9.0 GitHub release](https://github.com/RuiCostafrg/dotnet-crap/releases/tag/v2.9.0)
+and save it as `./download/dotnet-crap.2.9.0.nupkg`. The commands below
 verify its provenance and install it with an empty cache and only that local feed.
 
 ```sh
 (
   set -e
-  gh attestation verify ./download/dotnet-crap.2.8.0.nupkg --repo RuiCostafrg/dotnet-crap \
-    --cert-identity https://github.com/RuiCostafrg/dotnet-crap/.github/workflows/release.yml@refs/tags/v2.8.0 \
-    --source-ref refs/tags/v2.8.0 \
-    --source-digest c82864614c86ed140a85c660128fe5ccf0e94322
+  gh attestation verify ./download/dotnet-crap.2.9.0.nupkg --repo RuiCostafrg/dotnet-crap \
+    --cert-identity https://github.com/RuiCostafrg/dotnet-crap/.github/workflows/release.yml@refs/tags/v2.9.0 \
+    --source-ref refs/tags/v2.9.0 \
+    --source-digest 4c630a7f3c3777a9d75e9ac881346aab81a259a4
   tmp_dir=$(mktemp -d)
   trap 'rm -rf "$tmp_dir"' EXIT
   cat > "$tmp_dir/NuGet.Config" <<'EOF'
@@ -326,6 +344,6 @@ verify its provenance and install it with an empty cache and only that local fee
 </configuration>
 EOF
   NUGET_PACKAGES="$tmp_dir/packages" dotnet tool install --global dotnet-crap \
-    --version 2.8.0 --configfile "$tmp_dir/NuGet.Config" --add-source "$PWD/download"
+    --version 2.9.0 --configfile "$tmp_dir/NuGet.Config" --add-source "$PWD/download"
 )
 ```
