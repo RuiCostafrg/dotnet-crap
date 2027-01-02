@@ -53,8 +53,8 @@ the identity when a consumer merges partial-class records.
 
 VSTest fixtures default to .NET 10 and also run on .NET 11 in CI. They use
 Microsoft.NET.Test.Sdk and the Coverlet collector pinned in their project files.
-The xUnit projects pin xUnit 2.9.3 / adapter 4.0.1; MSTest pins framework and
-adapter 4.5.3; NUnit pins framework 5.1.0 / NUnit3TestAdapter 6.3.1.
+The xUnit projects pin xUnit 2.9.3 / adapter 4.0.2; MSTest pins framework and
+adapter 4.5.3; NUnit pins framework 5.1.0 / NUnit3TestAdapter 6.4.0.
 MSTest and NUnit add one positive `Full(1)` call to the paired xUnit pattern.
 MSTest Full hits are 3/3/2/1/3; NUnit Full hits are 3/3/1/2/3 because Beta
 tests `value == 0`. The paired xUnit reports have 2/2/1/1/2. Each pair
