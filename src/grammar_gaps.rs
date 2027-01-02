@@ -1,9 +1,9 @@
 //! Same-length rewrites for valid C# the grammar rejects.
 //!
 //! The grammar reads `and` after a pattern as the pattern combinator even where
-//! it can only be a designation (`o is T and ? and.X : y`), and `async` at the
-//! start of an expression as the modifier even where it can only be a name
-//! (`await async.M()`). A file that fails to parse is rewritten in place:
+//! it can only be a designation (`o is T and ? and.X : y`), and `async` as the
+//! modifier in some places where it can only be a name (`F(async => 1)`). A file
+//! that fails to parse is rewritten in place:
 //!
 //! * an `and` followed by a token that cannot start a pattern becomes `an_`;
 //! * an `async` followed by a token that cannot follow the modifier becomes
@@ -17,7 +17,7 @@
 //! A call of something named `async` (`async(x)`) starts like a lambda and is
 //! left alone, so such a file still fails.
 //!
-//! Inside an `#if`, grammar 0.25.0 also reads the `@"` that ends the string
+//! Inside an `#if`, grammar 0.25.1 also reads the `@"` that ends the string
 //! `"@"` as the start of a verbatim string, and gives an error that can span the
 //! rest of the branch when a directive comes before the next quote.
 //! [`hide_lone_at_signs`] replaces that `@` before a file is first parsed.
@@ -238,6 +238,30 @@ mod tests {
             (
                 "var x = async // (c)\n /**/ .Y;",
                 "var x = asyn_ // (c)\n /**/ .Y;",
+            ),
+        ] {
+            let wrap = |body: &str| format!("class C {{ async Task M() {{ {body} }} }}");
+            let text = wrap(text);
+            // Grammar 0.25.1 parses most of these itself, but another gap in the
+            // file can still cause a rewrite, which must rename them correctly.
+            let out = rewrite(parse(&text).root_node(), &text);
+            assert_eq!(out, Some(wrap(expected)));
+            assert!(!parse(&wrap(expected)).root_node().has_error(), "{text}");
+        }
+    }
+
+    #[test]
+    fn async_names_the_grammar_still_rejects_are_fixed() {
+        for (text, expected) in [
+            ("F(async => 1);", "F(asyn_ => 1);"),
+            (
+                "F(async async => await async);",
+                "F(async asyn_ => await asyn_);",
+            ),
+            ("F(async: true);", "F(asyn_: true);"),
+            (
+                "var x = async with { Y = 1 };",
+                "var x = asyn_ with { Y = 1 };",
             ),
         ] {
             let wrap = |body: &str| format!("class C {{ async Task M() {{ {body} }} }}");

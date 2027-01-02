@@ -1,7 +1,7 @@
 # Conditional compilation fallback
 
 `dotnet-crap` reads C# as written, with the Tree-sitter C# grammar
-(`tree-sitter-c-sharp` 0.25.0; see [Grammar pin](#grammar-pin)). Every branch of
+(`tree-sitter-c-sharp` 0.25.1; see [Grammar pin](#grammar-pin)). Every branch of
 an `#if` is scored, whatever symbols a build would define. That works when each
 branch is made of whole members, statements or expressions, so some valid C#
 cannot be scored as written:
@@ -213,12 +213,16 @@ such check, because the fallback blanks every directive line it reads as code.
 
 ## Grammar pin
 
-Since 2.6.0 the grammar is the published `tree-sitter-c-sharp` 0.25.0. (2.2.0 to
-2.5.0 used the unreleased upstream commit `e3971fc`, 12 commits after 0.24.0.)
+The grammar is the published `tree-sitter-c-sharp` 0.25.1. 2.6.0 to 2.9.0 used
+0.25.0. (2.2.0 to 2.5.0 used the unreleased upstream commit `e3971fc`, 12 commits after 0.24.0.)
 0.25 keeps only one branch of an `#if` in its tree, which is why the scanner
 [reads the others itself](#every-branch-is-scored).
 
-The upgrade was compared with 2.5.0, scan-only, with and without `--define NET`,
+The move from 0.25.0 to 0.25.1 was compared with 2.9.0, scan-only, on
+GuardClauses, CsvHelper, Dapper, Humanizer, Newtonsoft.Json, NLog, Polly and
+Serilog. Every JSON report was byte-identical.
+
+The upgrade to 0.25.0 was compared with 2.5.0, scan-only, with and without `--define NET`,
 on the five evaluated projects (GuardClauses, CsvHelper, eShopOnWeb,
 CleanArchitecture and Dapper) and on Humanizer, Newtonsoft.Json, Polly, Serilog
 and LiteDB. No callable, location, complexity or baseline (body) fingerprint
@@ -241,13 +245,13 @@ callables has to be written again.
 
 ## Grammar gaps
 
-Three valid C# forms are syntax errors in grammar 0.25.0:
+Three valid C# forms are syntax errors in grammar 0.25.1:
 
 - `and` as a pattern designation, such as `o is Foo and ? and.X : y`, which
   the grammar reads as the start of an `and` pattern;
-- `async` as a name at the start of an expression, such as
-  `await async.CountAsync()` or `return async;`, which the grammar reads as the
-  modifier;
+- `async` as a name in some places, such as `F(async => 1)`, `F(async: true)` or
+  `async with { Y = 1 }`, which the grammar reads as the modifier (0.25.0 also
+  rejected `await async.CountAsync()` and `return async;`);
 - the string `"@"`, alone or after blanks, inside an `#if` when a directive comes
   before the next quote: the grammar reads its `@"` as the start of a verbatim
   string.
