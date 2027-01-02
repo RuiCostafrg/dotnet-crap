@@ -738,24 +738,49 @@ pub(crate) struct Joined<'t> {
 }
 
 /// Bounds within which no other group can adjust a node's span.
-/// Groups discovered in later trees may be out of order. In that case,
-/// or with an unclosed group, leave the full scan in place.
+/// Later trees can discover earlier groups. Compute their bounds in source
+/// order, but always return them in discovery order for placement.
 fn placement_gaps(groups: &[Group]) -> impl Iterator<Item = Option<Range<usize>>> + '_ {
-    let ordered = groups
+    let closed = groups
         .iter()
-        .all(|g| !g.branches.is_empty() && g.start() < g.endif.end)
+        .all(|g| !g.branches.is_empty() && g.start() < g.endif.end);
+    let ordered = closed
         && groups
             .windows(2)
             .all(|pair| pair[0].start() < pair[1].start());
+
     let mut left = 0;
+    let mut gap = move |group: &Group, next: Option<&Group>| {
+        let bounds = left..next.map_or(usize::MAX, Group::start);
+        // A nested group's #endif can precede its enclosing #endif.
+        left = left.max(group.endif.end);
+        bounds
+    };
+
+    // Only allocate for out-of-order groups. Open groups or duplicate starts
+    // leave the iterator empty so every placement uses the full scan.
+    let mut mapped = Vec::new();
+    if closed && !ordered {
+        let mut order: Vec<_> = (0..groups.len()).collect();
+        order.sort_unstable_by_key(|&i| groups[i].start());
+        if order
+            .windows(2)
+            .all(|pair| groups[pair[0]].start() != groups[pair[1]].start())
+        {
+            mapped.resize(groups.len(), 0..0);
+            for (pos, &i) in order.iter().enumerate() {
+                let next = order.get(pos + 1).map(|&j| &groups[j]);
+                mapped[i] = gap(&groups[i], next);
+            }
+        }
+    }
+    let mut mapped = mapped.into_iter();
     groups.iter().enumerate().map(move |(i, group)| {
-        ordered.then(|| {
-            let right = groups.get(i + 1).map_or(usize::MAX, Group::start);
-            let gap = left..right;
-            // A nested group's #endif can precede its enclosing #endif.
-            left = left.max(group.endif.end);
-            gap
-        })
+        if ordered {
+            Some(gap(group, groups.get(i + 1)))
+        } else {
+            mapped.next()
+        }
     })
 }
 
@@ -1239,7 +1264,7 @@ void G() {}
     }
 
     #[test]
-    fn groups_discovered_out_of_order_or_left_open_use_the_full_scan() {
+    fn groups_discovered_out_of_order_map_bounds_back_to_discovery_order() {
         // The second tree discovers Y after the first has already seen Z.
         let source = "class C {
 #if X
@@ -1256,9 +1281,55 @@ void H() {}
 ";
         let all = variants(source);
         assert!(all.groups[1].start() > all.groups[2].start());
-        assert!(placement_gaps(&all.groups).all(|gap| gap.is_none()));
+        let y_start = source.find("#if Y").unwrap();
+        let z_start = source.find("#if Z").unwrap();
+        let outer_end = source.find("#endif\n#if Z").unwrap() + "#endif".len();
+        assert_eq!(
+            placement_gaps(&all.groups).collect::<Vec<_>>(),
+            [
+                Some(0..y_start),
+                Some(outer_end..usize::MAX),
+                Some(outer_end..z_start),
+            ]
+        );
+    }
+
+    #[test]
+    fn reversed_groups_keep_their_own_neighbors() {
+        let mut all = variants("#if A\n#endif\n#if B\n#endif\n#if C\n#endif\n");
+        let [a, b, c] = &all.groups[..] else {
+            panic!("expected three groups")
+        };
+        let expected = [
+            Some(b.endif.end..usize::MAX),
+            Some(a.endif.end..c.start()),
+            Some(0..b.start()),
+        ];
+        all.groups.reverse();
+        assert_eq!(placement_gaps(&all.groups).collect::<Vec<_>>(), expected);
+    }
+
+    #[test]
+    fn open_or_ambiguous_groups_use_the_full_scan() {
         let open = variants("class C {\n#if A\nvoid F() {}\n#endif\n#if B\n");
         assert!(open.groups.iter().any(|g| g.branches.is_empty()));
-        assert!(placement_gaps(&open.groups).all(|gap| gap.is_none()));
+        assert_eq!(
+            placement_gaps(&open.groups).collect::<Vec<_>>(),
+            vec![None; open.groups.len()]
+        );
+
+        let group = |start: usize, end: usize| Group {
+            branches: vec![Branch {
+                tree: 0,
+                directive: start,
+                text: start..end,
+            }],
+            endif: end - 1..end,
+            at_else: false,
+        };
+        let duplicate = [group(10, 20), group(10, 30)];
+        assert!(placement_gaps(&duplicate).eq([None, None]));
+        let unclosed = [group(20, 20)];
+        assert!(placement_gaps(&unclosed).eq([None]));
     }
 }

@@ -223,6 +223,15 @@ fn groups_nested_up_to_128_deep_are_scored_as_written() {
 }
 
 #[test]
+fn a_nested_group_discovered_after_later_siblings_keeps_their_scores() {
+    let source = "class D {\n#if X\nvoid F() {}\n#else\n#if Y\nvoid G() {}\n#endif\n#endif\n}\nclass C {\n#if X\nint M() => 1;\n#endif\n}\n";
+    assert_eq!(
+        scores(source, &[]),
+        ["3:D.F()=1", "6:D.G()=1", "12:C.M()=1"]
+    );
+}
+
+#[test]
 fn a_branch_after_the_else_is_a_syntax_error() {
     for tail in ["#else\nint D() => 1;\n", "#elif Y\nint D() => 1;\n"] {
         let source =
